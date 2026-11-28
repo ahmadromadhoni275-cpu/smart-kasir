@@ -1,100 +1,97 @@
-import 'dart:io';
-import 'package:dio/dio.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-import 'package:firebase_messaging/firebase_messaging.dart';
-import 'package:device_info_plus/device_info_plus.dart';
-import '../network/api_client.dart';
+import '../network/dio_client.dart';
+import '../storage/session_storage.dart';
+import '../../models/auth_models.dart';
 
 class AuthService {
-  // Panggil instance Dio yang sudah kita pasangi Interceptor
-  final Dio _dio = ApiClient().dio;
+  final _dio = DioClient.instance;
 
-  /// Fungsi untuk memproses Login
-  Future<bool> login(String email, String password) async {
+  Future<AuthSessionData> login({
+    required String email,
+    required String password,
+  }) async {
     try {
-      // 1. Siapkan Info Perangkat & Token FCM
-      String? fcmToken;
-      String deviceName = 'Perangkat Tidak Dikenal';
-      String deviceId = 'unknown_device';
-
-      try {
-        fcmToken = await FirebaseMessaging.instance.getToken();
-        
-        final deviceInfo = DeviceInfoPlugin();
-        if (Platform.isAndroid) {
-          final androidInfo = await deviceInfo.androidInfo;
-          deviceName = '${androidInfo.brand} ${androidInfo.model}';
-          deviceId = androidInfo.id; 
-        } else if (Platform.isIOS) {
-          final iosInfo = await deviceInfo.iosInfo;
-          deviceName = iosInfo.name;
-          deviceId = iosInfo.identifierForVendor ?? 'unknown_ios';
-        }
-      } catch (e) {
-        print('Gagal mengambil info perangkat/FCM: $e'); // Abaikan agar login tetap jalan
-      }
-
-      // 2. Kirim request POST ke endpoint login API dengan data tambahan
-      final response = await _dio.post(
-        '/login',
-        data: {
-          'email': email,
-          'password': password,
-          'fcm_token': fcmToken,
-          'device_name': deviceName,
-          'device_id': deviceId,
-        },
+      final res = await _dio.post('/auth/login', data: {
+        'email': email.trim(),
+        'password': password,
+      });
+      final data = AuthSessionData.fromJson(
+        Map<String, dynamic>.from(res.data['data'] as Map),
       );
-
-      // 3. Jika sukses (HTTP 200), ekstrak data dari JSON
-      if (response.statusCode == 200 && response.data['status'] == 'success') {
-        final data = response.data;
-        final token = data['token'];
-                
-        // Ambil store_id dari array stores 
-        final stores = data['data']['stores'] as List;
-        if (stores.isEmpty) {
-          throw Exception('Akun ini tidak terdaftar di toko mana pun.');
-        }
-        
-        final storeId = stores[0]['store_id'].toString();
-        final userName = data['data']['name'];
-        final role = stores[0]['role'];
-
-        // 4. Simpan Token dan Info User ke SharedPreferences
-        final prefs = await SharedPreferences.getInstance();
-        
-        // PENTING: Gunakan 'jwt_token' agar selaras dengan AuthChecker & Interceptor
-        await prefs.setString('jwt_token', token);
-        await prefs.setString('token', token); // Cadangan
-        
-        await prefs.setInt('store_id', int.parse(storeId));
-        await prefs.setString('user_name', userName);
-        await prefs.setString('role', role);
-        await prefs.setBool('is_logged_in', true);
-
-        return true; 
+      if (data.token != null) {
+        await SessionStorage.saveToken(data.token!);
       }
-      return false;
-      
-    } on DioException catch (e) {
-      final errorMessage = e.response?.data['message'] ?? 'Gagal menghubungi server.';
-      throw Exception(errorMessage);
+      await SessionStorage.saveUser(data.user);
+      return data;
     } catch (e) {
-      throw Exception('Terjadi kesalahan: $e');
+      throw DioClient.parseError(e);
     }
   }
 
-  /// Fungsi untuk Logout
-  Future<void> logout() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.clear(); 
+  Future> register({
+    required String name,
+    required String businessName,
+    required String email,
+    required String phone,
+    required String password,
+  }) async {
+    try {
+      final res = await _dio.post('/auth/register', data: {
+        'name': name.trim(),
+        'business_name': businessName.trim(),
+        'email': email.trim(),
+        'phone': phone.trim(),
+        'password': password,
+      });
+      return Map<String, dynamic>.from(res.data['data'] as Map);
+    } catch (e) {
+      throw DioClient.parseError(e);
+    }
   }
 
-  /// Fungsi untuk mengecek status login
-  Future<bool> isLoggedIn() async {
-    final prefs = await SharedPreferences.getInstance();
-    final token = prefs.getString('jwt_token') ?? prefs.getString('token');
-    return token != null && token.isNotEmpty;
+  Future<AuthSessionData> verifyOtp({
+    required String email,
+    required String otp,
+  }) async {
+    try {
+      final res = await _dio.post('/auth/verify-otp', data: {
+        'email': email.trim(),
+        'otp': otp.trim(),
+      });
+      final data = AuthSessionData.fromJson(
+        Map<String, dynamic>.from(res.data['data'] as Map),
+      );
+      if (data.token != null) {
+        await SessionStorage.saveToken(data.token!);
+      }
+      await SessionStorage.saveUser(data.user);
+      return data;
+    } catch (e) {
+      throw DioClient.parseError(e);
+    }
+  }
+
+  Future<void> resendOtp({required String email}) async {
+    try {
+      await _dio.post('/auth/resend-otp', data: {'email': email.trim()});
+    } catch (e) {
+      throw DioClient.parseError(e);
+    }
+  }
+
+  Future<AuthSessionData> me() async {
+    try {
+      final res = await _dio.get('/auth/me');
+      final data = AuthSessionData.fromJson(
+        Map<String, dynamic>.from(res.data['data'] as Map),
+      );
+      await SessionStorage.saveUser(data.user);
+      return data;
+    } catch (e) {
+      throw DioClient.parseError(e);
+    }
+  }
+
+  Future<void> logout() async {
+    await SessionStorage.clearAll();
   }
 }
