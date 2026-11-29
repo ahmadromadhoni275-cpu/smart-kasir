@@ -8,6 +8,7 @@ import '../widgets/popup_notifikasi.dart';
 import 'halaman_login.dart';
 import 'halaman_pilih_cabang.dart';
 import 'halaman_produk.dart';
+import 'halaman_shift.dart';
 
 class HalamanBeranda extends StatefulWidget {
   final UserModel user;
@@ -63,6 +64,12 @@ class _HalamanBerandaState extends State<HalamanBeranda> {
     if (label == 'Produk') {
       Navigator.of(context).push(
         MaterialPageRoute(builder: (_) => HalamanProduk(store: widget.store)),
+      );
+      return;
+    }
+    if (label == 'Shift') {
+      Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => HalamanShift(store: widget.store)),
       );
       return;
     }

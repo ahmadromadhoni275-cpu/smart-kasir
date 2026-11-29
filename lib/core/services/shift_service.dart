@@ -1,55 +1,92 @@
-import 'package:dio/dio.dart';
-import '../network/api_client.dart';
-import '../../models/shift_model.dart';
+import '../network/dio_client.dart';
+import '../../models/product_models.dart';
+import '../../models/shift_models.dart';
 
 class ShiftService {
-  final Dio _dio = ApiClient().dio;
+  final _dio = DioClient.instance;
 
-  Future<ShiftModel?> getCurrentShift() async {
+  Future<ShiftModel?> getActiveShift() async {
     try {
-      final response = await _dio.get('/shifts/current');
-      if (response.statusCode == 200 && response.data['data'] != null) {
-        return ShiftModel.fromJson(response.data['data']);
-      }
-      return null;
-    } on DioException catch (e) {
-      if (e.response?.statusCode == 404) return null; 
-      throw Exception(e.response?.data['message'] ?? 'Gagal memuat status shift');
+      final res = await _dio.get('/shifts/active');
+      final data = res.data['data'];
+      if (data == null) return null;
+      return ShiftModel.fromJson(Map<String, dynamic>.from(data as Map));
+    } catch (e) {
+      throw DioClient.parseError(e);
     }
   }
 
-  Future<void> openShift(double openingCash, String notes) async {
+  Future<ShiftModel> openShift({required double openingCash, String? notes}) async {
     try {
-      await _dio.post('/shifts/open', data: {
+      final res = await _dio.post('/shifts/open', data: {
         'opening_cash': openingCash,
-        'notes': notes,
+        if (notes != null && notes.trim().isNotEmpty) 'notes': notes.trim(),
       });
-    } on DioException catch (e) {
-      throw Exception(e.response?.data['message'] ?? 'Gagal membuka shift');
+      return ShiftModel.fromJson(Map<String, dynamic>.from(res.data['data'] as Map));
+    } catch (e) {
+      throw DioClient.parseError(e);
     }
   }
 
-  Future<void> recordCashMovement(String type, double amount, String description) async {
+  Future<ShiftModel> addCashMovement({
+    required String type,
+    required double amount,
+    required String description,
+  }) async {
     try {
-      String endpoint = type == 'CASH_IN' ? '/shifts/cash-in' : '/shifts/cash-out';
-      await _dio.post(endpoint, data: {
+      final res = await _dio.post('/shifts/cash-movement', data: {
+        'type': type,
         'amount': amount,
-        'description': description,
+        'description': description.trim(),
       });
-    } on DioException catch (e) {
-      throw Exception(e.response?.data['message'] ?? 'Gagal mencatat mutasi kas');
+      return ShiftModel.fromJson(Map<String, dynamic>.from(res.data['data'] as Map));
+    } catch (e) {
+      throw DioClient.parseError(e);
     }
   }
 
-  Future<Map<String, dynamic>> closeShift(double actualCash, String notes) async {
+  Future<ShiftModel> closeShift({required double actualCash, String? notes}) async {
     try {
-      final response = await _dio.post('/shifts/close', data: {
+      final res = await _dio.post('/shifts/close', data: {
         'actual_cash': actualCash,
-        'notes': notes,
+        if (notes != null && notes.trim().isNotEmpty) 'notes': notes.trim(),
       });
-      return response.data['data'] ?? {};
-    } on DioException catch (e) {
-      throw Exception(e.response?.data['message'] ?? 'Gagal menutup shift');
+      return ShiftModel.fromJson(Map<String, dynamic>.from(res.data['data'] as Map));
+    } catch (e) {
+      throw DioClient.parseError(e);
+    }
+  }
+
+  Future<ShiftModel> getShiftReport(int shiftId) async {
+    try {
+      final res = await _dio.get('/shifts/$shiftId/report');
+      return ShiftModel.fromJson(Map<String, dynamic>.from(res.data['data'] as Map));
+    } catch (e) {
+      throw DioClient.parseError(e);
+    }
+  }
+
+  Future<PaginatedResult<ShiftModel>> getShiftHistory({
+    int page = 1,
+    int perPage = 20,
+    String? status,
+  }) async {
+    try {
+      final res = await _dio.get('/shifts', queryParameters: {
+        'page': page,
+        'per_page': perPage,
+        if (status != null && status.isNotEmpty) 'status': status,
+      });
+      final list = (res.data['data'] as List<dynamic>?) ?? [];
+      final meta = Map<String, dynamic>.from((res.data['meta'] as Map?) ?? {});
+      return PaginatedResult<ShiftModel>(
+        items: list.map((e) => ShiftModel.fromJson(Map<String, dynamic>.from(e as Map))).toList(),
+        page: (meta['page'] as num?)?.toInt() ?? page,
+        totalPages: (meta['total_pages'] as num?)?.toInt() ?? 1,
+        total: (meta['total'] as num?)?.toInt() ?? list.length,
+      );
+    } catch (e) {
+      throw DioClient.parseError(e);
     }
   }
 }
