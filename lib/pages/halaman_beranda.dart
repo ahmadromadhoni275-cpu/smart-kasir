@@ -7,6 +7,7 @@ import '../widgets/glass_card.dart';
 import '../widgets/popup_notifikasi.dart';
 import 'halaman_login.dart';
 import 'halaman_pilih_cabang.dart';
+import 'halaman_produk.dart';
 
 class HalamanBeranda extends StatefulWidget {
   final UserModel user;
@@ -59,6 +60,12 @@ class _HalamanBerandaState extends State<HalamanBeranda> {
 
   void _onNavSelected(int index, String label) {
     setState(() => _selectedNav = index);
+    if (label == 'Produk') {
+      Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => HalamanProduk(store: widget.store)),
+      );
+      return;
+    }
     if (index != 0) {
       PopupNotifikasi.show(
         context,
