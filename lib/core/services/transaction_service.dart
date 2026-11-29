@@ -1,103 +1,74 @@
+import 'dart:math';
 import 'package:dio/dio.dart';
-import '../network/api_client.dart';
-import '../../models/transaction_model.dart';
-import '../../models/transaction_detail_model.dart';
+import '../network/dio_client.dart';
+import '../../models/transaction_models.dart';
 
 class TransactionService {
-  final Dio _dio = ApiClient().dio;
+  final _dio = DioClient.instance;
 
-  Future< Map<String, dynamic> > getTransactions({
-    required String dateFrom,
-    required String dateTo,
-    int page = 1,
-    int perPage = 20,
-    String status = '',
-    String search = '',
+  static String generateIdempotencyKey() {
+    final rand = Random.secure();
+    final hex = List.generate(8, (_) => rand.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
+    return 'tx_${DateTime.now().microsecondsSinceEpoch}_$hex';
+  }
+
+  Future<TransactionDetailModel> checkout({
+    required String idempotencyKey,
+    required List<CartItem> items,
+    required List<PaymentEntry> payments,
+    required String orderType,
+    double discount = 0,
+    double tax = 0,
+    String? tableName,
+    String? notes,
   }) async {
     try {
-      final response = await _dio.get(
+      final res = await _dio.post(
         '/transactions',
-        queryParameters: {
-          'date_from': dateFrom,
-          'date_to': dateTo,
-          'page': page,
-          'limit': perPage,
-          'status': status,
-          'search': search,
+        options: Options(headers: {'Idempotency-Key': idempotencyKey}),
+        data: {
+          'order_type': orderType,
+          'discount': discount,
+          'tax': tax,
+          if (tableName != null && tableName.trim().isNotEmpty) 'table_name': tableName.trim(),
+          if (notes != null && notes.trim().isNotEmpty) 'notes': notes.trim(),
+          'items': items.map((e) => e.toCheckoutJson(orderType)).toList(),
+          'payments': payments.map((e) => e.toCheckoutJson()).toList(),
         },
       );
+      return TransactionDetailModel.fromJson(
+        Map<String, dynamic>.from(res.data['data'] as Map),
+      );
+    } catch (e) {
+      final apiErr = DioClient.parseError(e);
+      // Jangan anggap timeout berarti transaksi gagal — periksa status berdasarkan idempotencyKey
+      if (apiErr.errorCode == 'TIMEOUT' || apiErr.errorCode == 'NO_CONNECTION') {
+        final existing = await checkByIdempotency(idempotencyKey);
+        if (existing != null) return existing;
+      }
+      throw apiErr;
+    }
+  }
 
-      final data = response.data;
-      if (response.statusCode == 200) {
-        final List records = data['data'] ?? [];
-        // Fallback aman jika backend tidak mengirim pagination
-        final pagination = data['pagination'] ?? {'total_pages': 1, 'current_page': 1};
-        
-        return <String, dynamic>{
-          'transactions': records.map((e) => TransactionReport.fromJson(e)).toList(),
-          'total_pages': pagination['total_pages'] ?? 1,
-          'current_page': pagination['current_page'] ?? 1,
-        };
-      }
-      throw Exception('Gagal memuat histori transaksi');
-    } on DioException catch (e) {
-      final errorMsg = e.response?.data['message'] ?? e.message ?? 'Terjadi kesalahan jaringan';
-      throw Exception(errorMsg);
+  Future<TransactionDetailModel?> checkByIdempotency(String key) async {
+    try {
+      final res = await _dio.get('/transactions/by-idempotency/$key');
+      return TransactionDetailModel.fromJson(
+        Map<String, dynamic>.from(res.data['data'] as Map),
+      );
+    } catch (_) {
+      return null;
     }
   }
-  
-  Future<TransactionDetailModel> getTransactionDetail(int transactionId) async {
+
+  Future<TransactionDetailModel> getDetail(int transactionId) async {
     try {
-      final response = await _dio.get('/transactions/$transactionId');
-      
-      if (response.statusCode == 200 && response.data['status'] == 'success') {
-        return TransactionDetailModel.fromJson(response.data['data']); 
-      }
-      throw Exception('Gagal memuat detail transaksi');
-    } on DioException catch (e) {
-      throw Exception(e.response?.data['message'] ?? 'Terjadi kesalahan jaringan');
-    }
-  }
-  
-  Future<dynamic> createTransaction(Map<String, dynamic> data) async {
-    try {
-      // 1. Lakukan Checkout
-      final response = await _dio.post('/transactions', data: data);
-      
-      if (response.statusCode == 200 || response.statusCode == 201) {
-        final responseData = response.data['data'] ?? {};
-        final int transactionId = int.tryParse(responseData['transaction_id'].toString()) ?? 0;
-        
-        // 2. AMBIL DATA STRUK LENGKAP UNTUK PRINTER
-        // Jika sukses, kita panggil GET detail agar data cetak struk super lengkap
-        if (transactionId > 0) {
-          try {
-            final detailResponse = await _dio.get('/transactions/$transactionId');
-            if (detailResponse.statusCode == 200 && detailResponse.data['status'] == 'success') {
-              // Mengembalikan objek 'receipt' dari backend yang sudah sangat rapi
-              return detailResponse.data['data']['receipt'] ?? responseData;
-            }
-          } catch (_) {
-            // Jika gagal ambil detail, kembalikan data seadanya (tidak merusak flow bayar)
-            return responseData;
-          }
-        }
-        return responseData;
-      }
-      throw Exception('Gagal memproses transaksi');
-    } on DioException catch (e) {
-      throw Exception(e.response?.data['message'] ?? 'Terjadi kesalahan jaringan');
-    }
-  }
-  
-  Future<void> cancelTransaction(int transactionId) async {
-    try {
-      final response = await _dio.post('/transactions/$transactionId/cancel');
-      if (response.statusCode != 200 && response.statusCode != 201) {
-        throw Exception(response.data['message'] ?? 'Gagal membatalkan transaksi');
-      }
-    } on DioException catch (e) {
-      throw Exception(e.response?.data['message'] ?? 'Terjadi kesalahan jaringan');
+      final res = await _dio.get('/transactions/$transactionId');
+      return TransactionDetailModel.fromJson(
+        Map<String, dynamic>.from(res.data['data'] as Map),
+      );
+    } catch (e) {
+      throw DioClient.parseError(e);
     }
   }
 }
