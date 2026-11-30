@@ -19,7 +19,7 @@ class _HalamanRiwayatTransaksiState extends State<HalamanRiwayatTransaksi> {
   final _service = TransactionService();
   final _searchCtrl = TextEditingController();
 
-  List> _items = [];
+  List<dynamic> _items = [];
   String? _statusFilter;
   bool _loading = true;
   bool _loadingMore = false;

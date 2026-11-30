@@ -27,7 +27,7 @@ class AuthService {
     }
   }
 
-  Future> register({
+  Future<dynamic> register({
     required String name,
     required String businessName,
     required String email,

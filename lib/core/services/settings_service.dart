@@ -48,7 +48,7 @@ class SettingsService {
     }
   }
 
-  Future<List>> getStoreUsers() async {
+  Future<List<dynamic>> getStoreUsers() async {
     try {
       final res = await _dio.get('/store-users');
       final list = (res.data['data'] as List<dynamic>?) ?? [];
@@ -113,7 +113,7 @@ class SettingsService {
   }
 
   // Preferensi Printer Lokal (disimpan di perangkat via SharedPreferences)
-  static Future> loadPrinterConfig() async {
+  static Future<dynamic> loadPrinterConfig() async {
     final prefs = await SharedPreferences.getInstance();
     return {
       'connection': prefs.getString('printer_connection') ?? 'BLUETOOTH',

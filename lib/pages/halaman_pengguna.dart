@@ -16,7 +16,7 @@ class HalamanPengguna extends StatefulWidget {
 
 class _HalamanPenggunaState extends State<HalamanPengguna> {
   final _service = SettingsService();
-  List> _users = [];
+  List<dynamic> _users = [];
   bool _loading = true;
   String? _error;
 

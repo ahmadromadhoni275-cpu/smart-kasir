@@ -3,7 +3,7 @@ import '../network/dio_client.dart';
 class ReportService {
   final _dio = DioClient.instance;
 
-  Future> getDashboardSummary() async {
+    Future<dynamic> getDashboardSummary() async {
     try {
       final res = await _dio.get('/dashboard/summary');
       return Map<String, dynamic>.from(res.data['data'] as Map);
@@ -12,7 +12,7 @@ class ReportService {
     }
   }
 
-  Future> getReport(
+  Future<dynamic> getReport(
     String type, {
     required String dateFrom,
     required String dateTo,

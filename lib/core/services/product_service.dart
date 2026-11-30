@@ -145,7 +145,7 @@ class ProductService {
 
   // ---------------- STOK ----------------
 
-  Future> adjustStock({
+  Future<dynamic> adjustStock({
     required int productId,
     required String type,
     required int quantity,

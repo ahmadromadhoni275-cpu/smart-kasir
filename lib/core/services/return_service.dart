@@ -9,7 +9,7 @@ class ReturnService {
     required int transactionId,
     required String refundMethod,
     required String reason,
-    required List> items,
+    required List<dynamic> items,
     String? referenceNumber,
   }) async {
     try {

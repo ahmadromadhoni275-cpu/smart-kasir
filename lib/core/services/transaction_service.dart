@@ -73,7 +73,7 @@ class TransactionService {
     }
   }
   
-  Future<PaginatedResult>> getHistory({
+  Future<PaginatedResult<dynamic>> getHistory({
     int page = 1,
     int perPage = 20,
     String? search,
@@ -88,7 +88,7 @@ class TransactionService {
       });
       final list = (res.data['data'] as List<dynamic>?) ?? [];
       final meta = Map<String, dynamic>.from((res.data['meta'] as Map?) ?? {});
-      return PaginatedResult>(
+      return PaginatedResult<dynamic>(
         items: list.map((e) => Map<String, dynamic>.from(e as Map)).toList(),
         page: (meta['page'] as num?)?.toInt() ?? page,
         totalPages: (meta['total_pages'] as num?)?.toInt() ?? 1,
