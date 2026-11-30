@@ -2,6 +2,7 @@ import 'dart:math';
 import 'package:dio/dio.dart';
 import '../network/dio_client.dart';
 import '../../models/transaction_models.dart';
+import '../../models/product_models.dart';
 
 class TransactionService {
   final _dio = DioClient.instance;
@@ -64,6 +65,46 @@ class TransactionService {
   Future<TransactionDetailModel> getDetail(int transactionId) async {
     try {
       final res = await _dio.get('/transactions/$transactionId');
+      return TransactionDetailModel.fromJson(
+        Map<String, dynamic>.from(res.data['data'] as Map),
+      );
+    } catch (e) {
+      throw DioClient.parseError(e);
+    }
+  }
+  
+  Future<PaginatedResult>> getHistory({
+    int page = 1,
+    int perPage = 20,
+    String? search,
+    String? status,
+  }) async {
+    try {
+      final res = await _dio.get('/transactions', queryParameters: {
+        'page': page,
+        'per_page': perPage,
+        if (search != null && search.trim().isNotEmpty) 'search': search.trim(),
+        if (status != null && status.isNotEmpty) 'status': status,
+      });
+      final list = (res.data['data'] as List<dynamic>?) ?? [];
+      final meta = Map<String, dynamic>.from((res.data['meta'] as Map?) ?? {});
+      return PaginatedResult>(
+        items: list.map((e) => Map<String, dynamic>.from(e as Map)).toList(),
+        page: (meta['page'] as num?)?.toInt() ?? page,
+        totalPages: (meta['total_pages'] as num?)?.toInt() ?? 1,
+        total: (meta['total'] as num?)?.toInt() ?? list.length,
+      );
+    } catch (e) {
+      throw DioClient.parseError(e);
+    }
+  }
+
+  Future<TransactionDetailModel> cancelTransaction(int transactionId, String reason) async {
+    try {
+      final res = await _dio.post(
+        '/transactions/$transactionId/cancel',
+        data: {'reason': reason.trim()},
+      );
       return TransactionDetailModel.fromJson(
         Map<String, dynamic>.from(res.data['data'] as Map),
       );
