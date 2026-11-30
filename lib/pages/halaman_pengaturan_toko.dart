@@ -1,0 +1,99 @@
+import 'package:flutter/material.dart';
+import '../core/network/dio_client.dart';
+import '../core/services/settings_service.dart';
+import '../models/auth_models.dart';
+import '../widgets/glass_card.dart';
+import '../widgets/popup_notifikasi.dart';
+
+class HalamanPengaturanToko extends StatefulWidget {
+  final StoreModel store;
+  const HalamanPengaturanToko({super.key, required this.store});
+
+  @override
+  State<HalamanPengaturanToko> createState() => _HalamanPengaturanTokoState();
+}
+
+class _HalamanPengaturanTokoState extends State<HalamanPengaturanToko> {
+  final _service = SettingsService();
+  late final TextEditingController _nameCtrl;
+  late final TextEditingController _addressCtrl;
+  late final TextEditingController _phoneCtrl;
+  late final TextEditingController _footerCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _nameCtrl = TextEditingController(text: widget.store.name);
+    _addressCtrl = TextEditingController(text: widget.store.address ?? '');
+    _phoneCtrl = TextEditingController(text: widget.store.phone ?? '');
+    _footerCtrl = TextEditingController(text: widget.store.receiptFooter ?? '');
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _addressCtrl.dispose();
+    _phoneCtrl.dispose();
+    _footerCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (_nameCtrl.text.trim().length < 2) return;
+    PopupNotifikasi.showLoading(context, title: 'Menyimpan Pengaturan...');
+    try {
+      final updated = await _service.updateStoreInfo(
+        name: _nameCtrl.text,
+        address: _addressCtrl.text,
+        phone: _phoneCtrl.text,
+        receiptFooter: _footerCtrl.text,
+      );
+      if (!mounted) return;
+      PopupNotifikasi.close(context);
+      PopupNotifikasi.show(
+        context,
+        type: NotificationType.success,
+        title: 'Tersimpan',
+        message: 'Informasi toko & footer struk berhasil diperbarui.',
+        onConfirm: () => Navigator.of(context).pop(updated),
+      );
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      PopupNotifikasi.close(context);
+      PopupNotifikasi.show(context, type: NotificationType.error, title: 'Gagal', message: e.message);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      extendBodyBehindAppBar: true,
+      appBar: AppBar(title: const Text('Pengaturan Toko', style: TextStyle(fontWeight: FontWeight.w800))),
+      body: CrystalBackground(
+        child: SafeArea(
+          child: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              GlassCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    TextField(controller: _nameCtrl, decoration: const InputDecoration(labelText: 'Nama Cabang / Toko *')),
+                    const SizedBox(height: 12),
+                    TextField(controller: _addressCtrl, maxLines: 2, decoration: const InputDecoration(labelText: 'Alamat Toko')),
+                    const SizedBox(height: 12),
+                    TextField(controller: _phoneCtrl, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Nomor Telepon')),
+                    const SizedBox(height: 12),
+                    TextField(controller: _footerCtrl, maxLines: 2, decoration: const InputDecoration(labelText: 'Teks Footer Struk')),
+                    const SizedBox(height: 20),
+                    GradientButton(label: 'Simpan Pengaturan', icon: Icons.save_rounded, onPressed: _save),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
