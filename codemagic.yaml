@@ -1,0 +1,17 @@
+workflows:
+  android-apk-smart-kasir:
+    name: Smart Kasir Android APK
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    environment:
+      flutter: stable
+      java: 17
+    scripts:
+      - name: Get Flutter packages
+        script: flutter pub get
+      - name: Analyze Dart code
+        script: flutter analyze --no-fatal-infos
+      - name: Build Android APK (Release)
+        script: flutter build apk --release
+    artifacts:
+      - build/app/outputs/flutter-apk/*.apk
