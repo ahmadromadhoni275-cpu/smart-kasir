@@ -11,8 +11,13 @@ import 'halaman_kasir.dart';
 import 'halaman_laporan.dart';
 import 'halaman_login.dart';
 import 'halaman_metode_pembayaran.dart';
+import 'halaman_pengaturan_fitur.dart';
+import 'halaman_pengaturan_toko.dart';
+import 'halaman_pengguna.dart';
 import 'halaman_pilih_cabang.dart';
+import 'halaman_printer.dart';
 import 'halaman_produk.dart';
+import 'halaman_profil.dart';
 import 'halaman_riwayat_retur.dart';
 import 'halaman_riwayat_transaksi.dart';
 import 'halaman_shift.dart';
@@ -33,6 +38,8 @@ class HalamanBeranda extends StatefulWidget {
 
 class _HalamanBerandaState extends State<HalamanBeranda> {
   final _reportService = ReportService();
+  late UserModel _user;
+  late StoreModel _store;
   int _selectedNav = 0;
   late DateTime _now;
   Timer? _clockTimer;
@@ -40,11 +47,13 @@ class _HalamanBerandaState extends State<HalamanBeranda> {
   Map<String, dynamic>? _summary;
   bool _loading = true;
 
-  bool get _canManage => widget.store.role == 'OWNER' || widget.store.role == 'MANAGER';
+  bool get _canManage => _store.role == 'OWNER' || _store.role == 'MANAGER';
 
   @override
   void initState() {
     super.initState();
+    _user = widget.user;
+    _store = widget.store;
     _now = DateTime.now();
     _clockTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted) setState(() => _now = DateTime.now());
@@ -89,7 +98,16 @@ class _HalamanBerandaState extends State<HalamanBeranda> {
   }
 
   Future<void> _pushAndRefresh(Widget page) async {
-    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => page));
+    final result = await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => page),
+    );
+    if (mounted) {
+      if (result is StoreModel) {
+        setState(() => _store = result);
+      } else if (result is UserModel) {
+        setState(() => _user = result);
+      }
+    }
     _loadDashboard();
   }
 
@@ -97,13 +115,13 @@ class _HalamanBerandaState extends State<HalamanBeranda> {
     setState(() => _selectedNav = index);
     switch (label) {
       case 'Kasir':
-        _pushAndRefresh(HalamanKasir(store: widget.store));
+        _pushAndRefresh(HalamanKasir(store: _store));
         return;
       case 'Produk':
-        _pushAndRefresh(HalamanProduk(store: widget.store));
+        _pushAndRefresh(HalamanProduk(store: _store));
         return;
       case 'Shift':
-        _pushAndRefresh(HalamanShift(store: widget.store));
+        _pushAndRefresh(HalamanShift(store: _store));
         return;
       case 'Laporan':
         if (!_canManage) {
@@ -115,11 +133,9 @@ class _HalamanBerandaState extends State<HalamanBeranda> {
           );
           return;
         }
-        _pushAndRefresh(HalamanLaporan(store: widget.store));
+        _pushAndRefresh(HalamanLaporan(store: _store));
         return;
       case 'Menu':
-        _showMoreMenu();
-        return;
       case 'Pengaturan':
         _showMoreMenu();
         return;
@@ -127,25 +143,30 @@ class _HalamanBerandaState extends State<HalamanBeranda> {
   }
 
   void _showMoreMenu() {
+    final isOwner = _store.role == 'OWNER';
     showModalBottomSheet(
       context: context,
+      isScrollControlled: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       builder: (ctx) => SafeArea(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(16),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Text('Menu Lainnya', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900)),
+              const Text(
+                'Menu & Pengaturan',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: AppColors.textPrimary),
+              ),
               const SizedBox(height: 10),
               ListTile(
                 leading: const Icon(Icons.access_time_filled_rounded, color: AppColors.smartBlue),
                 title: const Text('Shift Kasir'),
                 onTap: () {
                   Navigator.pop(ctx);
-                  _pushAndRefresh(HalamanShift(store: widget.store));
+                  _pushAndRefresh(HalamanShift(store: _store));
                 },
               ),
               ListTile(
@@ -153,7 +174,7 @@ class _HalamanBerandaState extends State<HalamanBeranda> {
                 title: const Text('Riwayat Transaksi'),
                 onTap: () {
                   Navigator.pop(ctx);
-                  _pushAndRefresh(HalamanRiwayatTransaksi(store: widget.store));
+                  _pushAndRefresh(HalamanRiwayatTransaksi(store: _store));
                 },
               ),
               ListTile(
@@ -161,7 +182,7 @@ class _HalamanBerandaState extends State<HalamanBeranda> {
                 title: const Text('Riwayat Retur'),
                 onTap: () {
                   Navigator.pop(ctx);
-                  _pushAndRefresh(HalamanRiwayatRetur(store: widget.store));
+                  _pushAndRefresh(HalamanRiwayatRetur(store: _store));
                 },
               ),
               ListTile(
@@ -169,7 +190,51 @@ class _HalamanBerandaState extends State<HalamanBeranda> {
                 title: const Text('Metode Pembayaran'),
                 onTap: () {
                   Navigator.pop(ctx);
-                  _pushAndRefresh(HalamanMetodePembayaran(store: widget.store));
+                  _pushAndRefresh(HalamanMetodePembayaran(store: _store));
+                },
+              ),
+              const Divider(),
+              if (_canManage)
+                ListTile(
+                  leading: const Icon(Icons.store_rounded, color: AppColors.smartBlue),
+                  title: const Text('Pengaturan Toko'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _pushAndRefresh(HalamanPengaturanToko(store: _store));
+                  },
+                ),
+              if (isOwner)
+                ListTile(
+                  leading: const Icon(Icons.tune_rounded, color: AppColors.smartBlue),
+                  title: const Text('Fitur Cabang'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _pushAndRefresh(HalamanPengaturanFitur(store: _store));
+                  },
+                ),
+              if (_canManage)
+                ListTile(
+                  leading: const Icon(Icons.group_rounded, color: AppColors.smartBlue),
+                  title: const Text('Pengguna Cabang'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _pushAndRefresh(HalamanPengguna(store: _store));
+                  },
+                ),
+              ListTile(
+                leading: const Icon(Icons.print_rounded, color: AppColors.textPrimary),
+                title: const Text('Pengaturan Printer (58/80 mm)'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _pushAndRefresh(const HalamanPrinter());
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.person_rounded, color: AppColors.textPrimary),
+                title: const Text('Profil Saya'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _pushAndRefresh(HalamanProfil(user: _user));
                 },
               ),
               ListTile(
@@ -178,6 +243,14 @@ class _HalamanBerandaState extends State<HalamanBeranda> {
                 onTap: () {
                   Navigator.pop(ctx);
                   _switchStore();
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.logout_rounded, color: AppColors.error),
+                title: const Text('Keluar', style: TextStyle(color: AppColors.error)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _logout();
                 },
               ),
             ],
@@ -333,7 +406,7 @@ class _HalamanBerandaState extends State<HalamanBeranda> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    widget.store.name,
+                    _store.name,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: AppColors.textPrimary),
@@ -348,7 +421,7 @@ class _HalamanBerandaState extends State<HalamanBeranda> {
         GlassCard(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           borderRadius: 22,
-          onTap: () => _pushAndRefresh(HalamanShift(store: widget.store)),
+          onTap: () => _pushAndRefresh(HalamanShift(store: _store)),
           child: Row(
             children: [
               Icon(
@@ -375,10 +448,10 @@ class _HalamanBerandaState extends State<HalamanBeranda> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Text('Selamat Datang,', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
-          Text('${widget.user.name} 👋',
+          Text('${_user.name} 👋',
               style: const TextStyle(fontSize: 23, fontWeight: FontWeight.w900, color: AppColors.smartBlue)),
           const SizedBox(height: 4),
-          Text('${widget.store.businessName} • Role ${widget.store.role}',
+          Text('${_store.businessName} • Role ${_store.role}',
               style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.textSecondary)),
           const SizedBox(height: 14),
           SizedBox(
@@ -387,7 +460,7 @@ class _HalamanBerandaState extends State<HalamanBeranda> {
               label: 'Mulai Transaksi',
               icon: Icons.shopping_cart_checkout_rounded,
               height: 44,
-              onPressed: () => _pushAndRefresh(HalamanKasir(store: widget.store)),
+              onPressed: () => _pushAndRefresh(HalamanKasir(store: _store)),
             ),
           ),
         ],
@@ -555,7 +628,7 @@ class _HalamanBerandaState extends State<HalamanBeranda> {
               const Text('Transaksi Terbaru',
                   style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900, color: AppColors.textPrimary)),
               TextButton(
-                onPressed: () => _pushAndRefresh(HalamanRiwayatTransaksi(store: widget.store)),
+                onPressed: () => _pushAndRefresh(HalamanRiwayatTransaksi(store: _store)),
                 child: const Text('Lihat Semua →'),
               ),
             ],
@@ -577,7 +650,7 @@ class _HalamanBerandaState extends State<HalamanBeranda> {
                       style: const TextStyle(fontWeight: FontWeight.w900, color: AppColors.smartBlue)),
                   onTap: () => _pushAndRefresh(
                     HalamanDetailTransaksi(
-                      store: widget.store,
+                      store: _store,
                       transactionId: (r['transaction_id'] as num).toInt(),
                     ),
                   ),
