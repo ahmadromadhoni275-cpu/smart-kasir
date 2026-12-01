@@ -2,13 +2,16 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../core/services/auth_service.dart';
 import '../core/services/report_service.dart';
+import '../core/services/shift_service.dart';
 import '../core/theme/tema.dart';
 import '../models/auth_models.dart';
 import '../widgets/glass_card.dart';
 import '../widgets/popup_notifikasi.dart';
 import 'halaman_detail_transaksi.dart';
 import 'halaman_kasir.dart';
+import 'halaman_kategori.dart';
 import 'halaman_laporan.dart';
+import 'halaman_layanan.dart';
 import 'halaman_login.dart';
 import 'halaman_metode_pembayaran.dart';
 import 'halaman_pengaturan_fitur.dart';
@@ -19,8 +22,16 @@ import 'halaman_printer.dart';
 import 'halaman_produk.dart';
 import 'halaman_profil.dart';
 import 'halaman_riwayat_retur.dart';
+import 'halaman_riwayat_stok.dart';
 import 'halaman_riwayat_transaksi.dart';
 import 'halaman_shift.dart';
+
+class _NavMenu {
+  final String id;
+  final String label;
+  final IconData icon;
+  const _NavMenu(this.id, this.label, this.icon);
+}
 
 class HalamanBeranda extends StatefulWidget {
   final UserModel user;
@@ -37,17 +48,41 @@ class HalamanBeranda extends StatefulWidget {
 }
 
 class _HalamanBerandaState extends State<HalamanBeranda> {
+  final _scaffoldKey = GlobalKey<ScaffoldState>();
   final _reportService = ReportService();
+  final _shiftService = ShiftService();
+
   late UserModel _user;
   late StoreModel _store;
-  int _selectedNav = 0;
+  String _activeMenuId = 'beranda';
+  bool _sidebarOpen = true;
+
   late DateTime _now;
   Timer? _clockTimer;
-
-  Map<String, dynamic>? _summary;
+  dynamic _summary;
   bool _loading = true;
 
   bool get _canManage => _store.role == 'OWNER' || _store.role == 'MANAGER';
+  bool get _isOwner => _store.role == 'OWNER';
+
+  List<_NavMenu> get _sidebarMenus => [
+        const _NavMenu('beranda', 'Beranda', Icons.home_rounded),
+        const _NavMenu('kasir', 'Kasir', Icons.point_of_sale_rounded),
+        const _NavMenu('transaksi', 'Transaksi', Icons.receipt_long_rounded),
+        const _NavMenu('retur', 'Retur', Icons.assignment_return_rounded),
+        const _NavMenu('shift', 'Shift Kasir', Icons.access_time_filled_rounded),
+        const _NavMenu('produk', 'Produk & Stok', Icons.inventory_2_rounded),
+        if (_canManage) const _NavMenu('kategori', 'Kategori', Icons.category_rounded),
+        if (_store.enableServices) const _NavMenu('layanan', 'Layanan', Icons.design_services_rounded),
+        if (_canManage) const _NavMenu('riwayat_stok', 'Riwayat Stok', Icons.history_rounded),
+        if (_canManage) const _NavMenu('laporan', 'Laporan', Icons.bar_chart_rounded),
+        if (_canManage) const _NavMenu('pembayaran', 'Metode Bayar', Icons.payments_rounded),
+        if (_canManage) const _NavMenu('pengguna', 'Pengguna', Icons.group_rounded),
+        if (_canManage) const _NavMenu('toko', 'Pengaturan Toko', Icons.storefront_rounded),
+        if (_isOwner) const _NavMenu('fitur', 'Fitur Cabang', Icons.tune_rounded),
+        const _NavMenu('printer', 'Printer', Icons.print_rounded),
+        const _NavMenu('profil', 'Profil Saya', Icons.person_rounded),
+      ];
 
   @override
   void initState() {
@@ -82,13 +117,14 @@ class _HalamanBerandaState extends State<HalamanBeranda> {
     }
   }
 
-  Future<void> _logout() async {
-    await AuthService().logout();
-    if (!mounted) return;
-    Navigator.of(context).pushAndRemoveUntil(
-      MaterialPageRoute(builder: (_) => const HalamanLogin()),
-      (_) => false,
-    );
+  void _selectMenu(String menuId, {bool closeDrawer = false}) {
+    if (closeDrawer && (_scaffoldKey.currentState?.isDrawerOpen ?? false)) {
+      Navigator.of(context).pop();
+    }
+    setState(() => _activeMenuId = menuId);
+    if (menuId == 'beranda') {
+      _loadDashboard();
+    }
   }
 
   void _switchStore() {
@@ -97,167 +133,73 @@ class _HalamanBerandaState extends State<HalamanBeranda> {
     );
   }
 
-  Future<void> _pushAndRefresh(Widget page) async {
-    final result = await Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => page),
-    );
-    if (mounted) {
-      if (result is StoreModel) {
-        setState(() => _store = result);
-      } else if (result is UserModel) {
-        setState(() => _user = result);
+  // Proteksi logout jika shift kasir masih berstatus OPEN
+  Future<void> _prosesLogout() async {
+    PopupNotifikasi.showLoading(context, title: 'Memeriksa Shift...', message: 'Memastikan tidak ada shift aktif.');
+    try {
+      final activeShift = await _shiftService.getActiveShift();
+      if (!mounted) return;
+      PopupNotifikasi.close(context);
+
+      if (activeShift != null && activeShift.status == 'OPEN') {
+        PopupNotifikasi.show(
+          context,
+          type: NotificationType.warning,
+          title: 'Shift Masih Aktif!',
+          message: 'Tutup shift Anda terlebih dahulu sebelum keluar dari aplikasi agar saldo kas tercatat rapi.',
+          buttonText: 'Buka Menu Shift',
+          onConfirm: () => _selectMenu('shift'),
+        );
+        return;
       }
+    } catch (_) {
+      if (mounted) PopupNotifikasi.close(context);
     }
-    _loadDashboard();
-  }
 
-  void _onNavSelected(int index, String label) {
-    setState(() => _selectedNav = index);
-    switch (label) {
-      case 'Kasir':
-        _pushAndRefresh(HalamanKasir(store: _store));
-        return;
-      case 'Produk':
-        _pushAndRefresh(HalamanProduk(store: _store));
-        return;
-      case 'Shift':
-        _pushAndRefresh(HalamanShift(store: _store));
-        return;
-      case 'Laporan':
-        if (!_canManage) {
-          PopupNotifikasi.show(
-            context,
-            type: NotificationType.warning,
-            title: 'Akses Terbatas',
-            message: 'Laporan cabang hanya tersedia untuk OWNER dan MANAGER. Gunakan menu Shift untuk laporan shift Anda.',
-          );
-          return;
-        }
-        _pushAndRefresh(HalamanLaporan(store: _store));
-        return;
-      case 'Menu':
-      case 'Pengaturan':
-        _showMoreMenu();
-        return;
-    }
-  }
-
-  void _showMoreMenu() {
-    final isOwner = _store.role == 'OWNER';
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (ctx) => SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text(
-                'Menu & Pengaturan',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: AppColors.textPrimary),
-              ),
-              const SizedBox(height: 10),
-              ListTile(
-                leading: const Icon(Icons.access_time_filled_rounded, color: AppColors.smartBlue),
-                title: const Text('Shift Kasir'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _pushAndRefresh(HalamanShift(store: _store));
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.receipt_long_rounded, color: AppColors.smartBlue),
-                title: const Text('Riwayat Transaksi'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _pushAndRefresh(HalamanRiwayatTransaksi(store: _store));
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.assignment_return_rounded, color: AppColors.warning),
-                title: const Text('Riwayat Retur'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _pushAndRefresh(HalamanRiwayatRetur(store: _store));
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.payments_rounded, color: AppColors.primaryEmerald),
-                title: const Text('Metode Pembayaran'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _pushAndRefresh(HalamanMetodePembayaran(store: _store));
-                },
-              ),
-              const Divider(),
-              if (_canManage)
-                ListTile(
-                  leading: const Icon(Icons.store_rounded, color: AppColors.smartBlue),
-                  title: const Text('Pengaturan Toko'),
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    _pushAndRefresh(HalamanPengaturanToko(store: _store));
-                  },
-                ),
-              if (isOwner)
-                ListTile(
-                  leading: const Icon(Icons.tune_rounded, color: AppColors.smartBlue),
-                  title: const Text('Fitur Cabang'),
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    _pushAndRefresh(HalamanPengaturanFitur(store: _store));
-                  },
-                ),
-              if (_canManage)
-                ListTile(
-                  leading: const Icon(Icons.group_rounded, color: AppColors.smartBlue),
-                  title: const Text('Pengguna Cabang'),
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    _pushAndRefresh(HalamanPengguna(store: _store));
-                  },
-                ),
-              ListTile(
-                leading: const Icon(Icons.print_rounded, color: AppColors.textPrimary),
-                title: const Text('Pengaturan Printer (58/80 mm)'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _pushAndRefresh(const HalamanPrinter());
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.person_rounded, color: AppColors.textPrimary),
-                title: const Text('Profil Saya'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _pushAndRefresh(HalamanProfil(user: _user));
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.swap_horiz_rounded, color: AppColors.textPrimary),
-                title: const Text('Ganti Cabang'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _switchStore();
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.logout_rounded, color: AppColors.error),
-                title: const Text('Keluar', style: TextStyle(color: AppColors.error)),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _logout();
-                },
-              ),
-            ],
-          ),
-        ),
-      ),
+    await AuthService().logout();
+    if (!mounted) return;
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => const HalamanLogin()),
+      (_) => false,
     );
+  }
+
+  Widget _buildActivePage(bool isDesktop) {
+    switch (_activeMenuId) {
+      case 'kasir':
+        return HalamanKasir(key: ValueKey('kasir_${_store.storeId}'), store: _store);
+      case 'transaksi':
+        return HalamanRiwayatTransaksi(key: ValueKey('tx_${_store.storeId}'), store: _store);
+      case 'retur':
+        return HalamanRiwayatRetur(key: ValueKey('ret_${_store.storeId}'), store: _store);
+      case 'shift':
+        return HalamanShift(key: ValueKey('shift_${_store.storeId}'), store: _store);
+      case 'produk':
+        return HalamanProduk(key: ValueKey('prod_${_store.storeId}'), store: _store);
+      case 'kategori':
+        return HalamanKategori(key: ValueKey('kat_${_store.storeId}'), store: _store);
+      case 'layanan':
+        return HalamanLayanan(key: ValueKey('lay_${_store.storeId}'), store: _store);
+      case 'riwayat_stok':
+        return HalamanRiwayatStok(key: ValueKey('rstok_${_store.storeId}'), store: _store);
+      case 'laporan':
+        return HalamanLaporan(key: ValueKey('lap_${_store.storeId}'), store: _store);
+      case 'pembayaran':
+        return HalamanMetodePembayaran(key: ValueKey('pm_${_store.storeId}'), store: _store);
+      case 'pengguna':
+        return HalamanPengguna(key: ValueKey('usr_${_store.storeId}'), store: _store);
+      case 'toko':
+        return HalamanPengaturanToko(key: ValueKey('toko_${_store.storeId}'), store: _store);
+      case 'fitur':
+        return HalamanPengaturanFitur(key: ValueKey('fitur_${_store.storeId}'), store: _store);
+      case 'printer':
+        return const HalamanPrinter();
+      case 'profil':
+        return HalamanProfil(user: _user);
+      case 'beranda':
+      default:
+        return _buildDashboardContent(isDesktop);
+    }
   }
 
   String _rp(num v) {
@@ -278,37 +220,47 @@ class _HalamanBerandaState extends State<HalamanBeranda> {
 
   @override
   Widget build(BuildContext context) {
-    final isDesktop = MediaQuery.of(context).size.width >= 700;
+    final isDesktop = MediaQuery.of(context).size.width >= 780;
 
     return Scaffold(
+      key: _scaffoldKey,
+      drawer: isDesktop ? null : Drawer(
+        width: 265,
+        backgroundColor: AppColors.background,
+        child: SafeArea(child: _buildSidebarInner(isDrawer: true)),
+      ),
       body: CrystalBackground(
         child: SafeArea(
           child: Stack(
             children: [
               Row(
                 children: [
-                  if (isDesktop) _buildSidebar(),
+                  if (isDesktop)
+                    AnimatedContainer(
+                      duration: const Duration(milliseconds: 220),
+                      curve: Curves.easeOutCubic,
+                      width: _sidebarOpen ? 240 : 0,
+                      child: _sidebarOpen
+                          ? Container(
+                              decoration: const BoxDecoration(
+                                color: AppColors.card,
+                                border: Border(right: BorderSide(color: AppColors.glassBorder)),
+                              ),
+                              child: _buildSidebarInner(isDrawer: false),
+                            )
+                          : const SizedBox.shrink(),
+                    ),
                   Expanded(
-                    child: RefreshIndicator(
-                      onRefresh: _loadDashboard,
-                      child: SingleChildScrollView(
-                        physics: const AlwaysScrollableScrollPhysics(),
-                        padding: EdgeInsets.fromLTRB(16, 14, 16, isDesktop ? 24 : 100),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            _buildTopBar(),
-                            const SizedBox(height: 12),
-                            _buildHeroAndClock(isDesktop),
-                            const SizedBox(height: 12),
-                            _buildStatGrid(isDesktop),
-                            const SizedBox(height: 12),
-                            _buildChartCard(),
-                            const SizedBox(height: 12),
-                            _buildRecentTransactions(),
-                          ],
+                    child: Column(
+                      children: [
+                        _buildPersistentHeader(isDesktop),
+                        Expanded(
+                          child: Padding(
+                            padding: EdgeInsets.only(bottom: isDesktop ? 0 : 78),
+                            child: _buildActivePage(isDesktop),
+                          ),
                         ),
-                      ),
+                      ],
                     ),
                   ),
                 ],
@@ -327,41 +279,101 @@ class _HalamanBerandaState extends State<HalamanBeranda> {
     );
   }
 
-  Widget _buildSidebar() {
-    final items = const [
-      (Icons.home_rounded, 'Beranda'),
-      (Icons.point_of_sale_rounded, 'Kasir'),
-      (Icons.inventory_2_rounded, 'Produk'),
-      (Icons.access_time_filled_rounded, 'Shift'),
-      (Icons.bar_chart_rounded, 'Laporan'),
-      (Icons.settings_rounded, 'Pengaturan'),
-    ];
-
-    return Container(
-      width: 230,
-      padding: const EdgeInsets.all(14),
-      decoration: const BoxDecoration(
-        color: AppColors.card,
-        border: Border(right: BorderSide(color: AppColors.glassBorder)),
+  Widget _buildPersistentHeader(bool isDesktop) {
+    final activeShift = _summary?['active_shift'];
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+      child: Row(
+        children: [
+          // Tombol Hamburger selalu ada di setiap halaman
+          GlassCard(
+            padding: const EdgeInsets.all(10),
+            borderRadius: 16,
+            onTap: () {
+              if (isDesktop) {
+                setState(() => _sidebarOpen = !_sidebarOpen);
+              } else {
+                _scaffoldKey.currentState?.openDrawer();
+              }
+            },
+            child: Icon(
+              isDesktop && _sidebarOpen ? Icons.menu_open_rounded : Icons.menu_rounded,
+              size: 22,
+              color: AppColors.textPrimary,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: GlassCard(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              borderRadius: 20,
+              onTap: _switchStore,
+              child: Row(
+                children: [
+                  const Icon(Icons.store_rounded, size: 17, color: AppColors.smartBlue),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      _store.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: AppColors.textPrimary),
+                    ),
+                  ),
+                  const Icon(Icons.keyboard_arrow_down_rounded, size: 18, color: AppColors.textSecondary),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          GlassCard(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+            borderRadius: 20,
+            onTap: () => _selectMenu('shift'),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.circle,
+                  size: 9,
+                  color: activeShift != null ? AppColors.primaryEmerald : AppColors.warning,
+                ),
+                const SizedBox(width: 5),
+                Text(
+                  activeShift != null ? 'Shift Aktif' : 'Buka Shift',
+                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: AppColors.textPrimary),
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
+    );
+  }
+
+  Widget _buildSidebarInner({required bool isDrawer}) {
+    final menus = _sidebarMenus;
+    return Padding(
+      padding: const EdgeInsets.all(12),
       child: Column(
         children: [
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 10),
-            child: SmartKasirLogo(iconSize: 52, titleSize: 22, subtitle: 'Mudah • Cepat • Aman'),
+            child: SmartKasirLogo(iconSize: 50, titleSize: 21, subtitle: 'Mudah • Cepat • Aman'),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 8),
           Expanded(
             child: ListView.separated(
-              itemCount: items.length,
+              itemCount: menus.length,
               separatorBuilder: (_, __) => const SizedBox(height: 4),
               itemBuilder: (_, i) {
-                final active = _selectedNav == i;
+                final m = menus[i];
+                final active = _activeMenuId == m.id;
                 return InkWell(
                   borderRadius: BorderRadius.circular(14),
-                  onTap: () => _onNavSelected(i, items[i].$2),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  onTap: () => _selectMenu(m.id, closeDrawer: isDrawer),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 180),
+                    padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
                     decoration: BoxDecoration(
                       gradient: active
                           ? const LinearGradient(colors: [AppColors.menuActiveStart, AppColors.menuActiveEnd])
@@ -370,10 +382,20 @@ class _HalamanBerandaState extends State<HalamanBeranda> {
                     ),
                     child: Row(
                       children: [
-                        Icon(items[i].$1, size: 20, color: active ? Colors.white : AppColors.textPrimary),
+                        Icon(m.icon, size: 19, color: active ? Colors.white : AppColors.textPrimary),
                         const SizedBox(width: 12),
-                        Text(items[i].$2,
-                            style: TextStyle(fontWeight: FontWeight.w700, color: active ? Colors.white : AppColors.textPrimary)),
+                        Expanded(
+                          child: Text(
+                            m.label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                              color: active ? Colors.white : AppColors.textPrimary,
+                            ),
+                          ),
+                        ),
                       ],
                     ),
                   ),
@@ -381,86 +403,104 @@ class _HalamanBerandaState extends State<HalamanBeranda> {
               },
             ),
           ),
-          OutlinedButton.icon(
-            onPressed: _logout,
-            icon: const Icon(Icons.logout_rounded, size: 16),
-            label: const Text('Keluar'),
+          const SizedBox(height: 8),
+          GlassCard(
+            padding: const EdgeInsets.all(10),
+            borderRadius: 16,
+            child: Column(
+              children: [
+                Row(
+                  children: [
+                    CircleAvatar(
+                      radius: 16,
+                      backgroundColor: AppColors.lightGray,
+                      child: Text(
+                        _user.name.isNotEmpty ? _user.name[0].toUpperCase() : 'U',
+                        style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.smartBlue),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(_user.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: AppColors.textPrimary)),
+                          Text(_store.role, style: const TextStyle(fontSize: 10, color: AppColors.textSecondary)),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: _prosesLogout,
+                    icon: const Icon(Icons.logout_rounded, size: 16, color: AppColors.error),
+                    label: const Text('Keluar', style: TextStyle(color: AppColors.error, fontWeight: FontWeight.w700)),
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildTopBar() {
-    final activeShift = _summary?['active_shift'];
-    return Row(
-      children: [
-        Expanded(
-          child: GlassCard(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            borderRadius: 24,
-            onTap: _switchStore,
-            child: Row(
+  Widget _buildDashboardContent(bool isDesktop) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final contentWidth = constraints.maxWidth;
+        final statCols = contentWidth >= 880 ? 4 : 2;
+        final heroWide = contentWidth >= 560;
+
+        return RefreshIndicator(
+          onRefresh: _loadDashboard,
+          child: SingleChildScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.fromLTRB(14, 8, 14, 24),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Icon(Icons.store_rounded, size: 18, color: AppColors.smartBlue),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    _store.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: AppColors.textPrimary),
-                  ),
-                ),
-                const Icon(Icons.keyboard_arrow_down_rounded, color: AppColors.textSecondary),
+                _buildHeroAndClock(heroWide),
+                const SizedBox(height: 12),
+                _buildStatGrid(statCols),
+                const SizedBox(height: 12),
+                _buildChartCard(),
+                const SizedBox(height: 12),
+                _buildRecentTransactions(),
               ],
             ),
           ),
-        ),
-        const SizedBox(width: 8),
-        GlassCard(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          borderRadius: 22,
-          onTap: () => _pushAndRefresh(HalamanShift(store: _store)),
-          child: Row(
-            children: [
-              Icon(
-                Icons.circle,
-                size: 10,
-                color: activeShift != null ? AppColors.primaryEmerald : AppColors.warning,
-              ),
-              const SizedBox(width: 6),
-              Text(
-                activeShift != null ? 'Shift Aktif' : 'Buka Shift',
-                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: AppColors.textPrimary),
-              ),
-            ],
-          ),
-        ),
-      ],
+        );
+      },
     );
   }
 
-  Widget _buildHeroAndClock(bool isDesktop) {
+  Widget _buildHeroAndClock(bool heroWide) {
     final heroCard = GlassCard(
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.all(18),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Text('Selamat Datang,', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
           Text('${_user.name} 👋',
-              style: const TextStyle(fontSize: 23, fontWeight: FontWeight.w900, color: AppColors.smartBlue)),
+              style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: AppColors.smartBlue)),
           const SizedBox(height: 4),
           Text('${_store.businessName} • Role ${_store.role}',
               style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.textSecondary)),
           const SizedBox(height: 14),
           SizedBox(
-            width: 210,
+            width: 205,
             child: GradientButton(
               label: 'Mulai Transaksi',
               icon: Icons.shopping_cart_checkout_rounded,
               height: 44,
-              onPressed: () => _pushAndRefresh(HalamanKasir(store: _store)),
+              onPressed: () => _selectMenu('kasir'),
             ),
           ),
         ],
@@ -475,7 +515,7 @@ class _HalamanBerandaState extends State<HalamanBeranda> {
           const Text('Waktu Cabang', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.textSecondary)),
           const SizedBox(height: 4),
           Text(_formatTime(_now),
-              style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w900, color: AppColors.textPrimary)),
+              style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: AppColors.textPrimary)),
           const SizedBox(height: 8),
           Container(
             width: double.infinity,
@@ -489,21 +529,22 @@ class _HalamanBerandaState extends State<HalamanBeranda> {
       ),
     );
 
-    if (isDesktop) {
+    if (heroWide) {
       return Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Expanded(child: heroCard),
           const SizedBox(width: 12),
-          SizedBox(width: 230, child: clockCard),
+          SizedBox(width: 215, child: clockCard),
         ],
       );
     }
     return Column(children: [heroCard, const SizedBox(height: 10), clockCard]);
   }
 
-  Widget _buildStatGrid(bool isDesktop) {
-    final today = Map<String, dynamic>.from((_summary?['today'] as Map?) ?? {});
+  // Bebas overflow di semua ukuran HP & Tablet (pakai mainAxisExtent: 86)
+  Widget _buildStatGrid(int cols) {
+    final today = _summary != null && _summary['today'] != null ? _summary['today'] : {};
     final omzet = (today['omzet'] as num?) ?? 0;
     final txCount = (today['transaction_count'] as num?) ?? 0;
     final itemsSold = (today['items_sold'] as num?) ?? 0;
@@ -521,19 +562,19 @@ class _HalamanBerandaState extends State<HalamanBeranda> {
       physics: const NeverScrollableScrollPhysics(),
       itemCount: stats.length,
       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: isDesktop ? 4 : 2,
+        crossAxisCount: cols,
         crossAxisSpacing: 10,
         mainAxisSpacing: 10,
-        childAspectRatio: isDesktop ? 2.1 : 1.75,
+        mainAxisExtent: 86,
       ),
       itemBuilder: (_, i) {
         final item = stats[i];
         return GlassCard(
-          padding: const EdgeInsets.all(12),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           borderRadius: 18,
           child: Row(
             children: [
-              CircleAvatar(radius: 20, backgroundColor: item.$4, child: Icon(item.$3, color: Colors.white, size: 19)),
+              CircleAvatar(radius: 19, backgroundColor: item.$4, child: Icon(item.$3, color: Colors.white, size: 18)),
               const SizedBox(width: 10),
               Expanded(
                 child: Column(
@@ -542,6 +583,7 @@ class _HalamanBerandaState extends State<HalamanBeranda> {
                   children: [
                     Text(item.$1, maxLines: 1, overflow: TextOverflow.ellipsis,
                         style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.textSecondary)),
+                    const SizedBox(height: 2),
                     Text(item.$2, maxLines: 1, overflow: TextOverflow.ellipsis,
                         style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w900, color: AppColors.textPrimary)),
                   ],
@@ -628,7 +670,7 @@ class _HalamanBerandaState extends State<HalamanBeranda> {
               const Text('Transaksi Terbaru',
                   style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900, color: AppColors.textPrimary)),
               TextButton(
-                onPressed: () => _pushAndRefresh(HalamanRiwayatTransaksi(store: _store)),
+                onPressed: () => _selectMenu('transaksi'),
                 child: const Text('Lihat Semua →'),
               ),
             ],
@@ -648,12 +690,16 @@ class _HalamanBerandaState extends State<HalamanBeranda> {
                       style: const TextStyle(fontSize: 11, color: AppColors.textSecondary)),
                   trailing: Text(_rp((r['grand_total'] as num?) ?? 0),
                       style: const TextStyle(fontWeight: FontWeight.w900, color: AppColors.smartBlue)),
-                  onTap: () => _pushAndRefresh(
-                    HalamanDetailTransaksi(
-                      store: _store,
-                      transactionId: (r['transaction_id'] as num).toInt(),
-                    ),
-                  ),
+                  onTap: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => HalamanDetailTransaksi(
+                          store: _store,
+                          transactionId: (r['transaction_id'] as num).toInt(),
+                        ),
+                      ),
+                    );
+                  },
                 )),
         ],
       ),
@@ -661,25 +707,39 @@ class _HalamanBerandaState extends State<HalamanBeranda> {
   }
 
   Widget _buildMobileBottomNav() {
-    final tabs = const [
-      (Icons.home_rounded, 'Beranda'),
-      (Icons.point_of_sale_rounded, 'Kasir'),
-      (Icons.inventory_2_rounded, 'Produk'),
-      (Icons.bar_chart_rounded, 'Laporan'),
-      (Icons.menu_rounded, 'Menu'),
-    ];
+    final tabs = _store.role == 'KASIR'
+        ? const [
+            _NavMenu('beranda', 'Beranda', Icons.home_rounded),
+            _NavMenu('kasir', 'Kasir', Icons.point_of_sale_rounded),
+            _NavMenu('transaksi', 'Transaksi', Icons.receipt_long_rounded),
+            _NavMenu('shift', 'Shift', Icons.access_time_filled_rounded),
+            _NavMenu('drawer', 'Menu', Icons.menu_rounded),
+          ]
+        : const [
+            _NavMenu('beranda', 'Beranda', Icons.home_rounded),
+            _NavMenu('kasir', 'Kasir', Icons.point_of_sale_rounded),
+            _NavMenu('produk', 'Produk', Icons.inventory_2_rounded),
+            _NavMenu('laporan', 'Laporan', Icons.bar_chart_rounded),
+            _NavMenu('drawer', 'Menu', Icons.menu_rounded),
+          ];
 
     return GlassCard(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
       borderRadius: 24,
       color: const Color(0xD6EBF7FF),
       child: Row(
-        children: List.generate(tabs.length, (i) {
-          final active = _selectedNav == i;
+        children: tabs.map((t) {
+          final active = _activeMenuId == t.id;
           return Expanded(
             child: InkWell(
               borderRadius: BorderRadius.circular(16),
-              onTap: () => _onNavSelected(i, tabs[i].$2),
+              onTap: () {
+                if (t.id == 'drawer') {
+                  _scaffoldKey.currentState?.openDrawer();
+                } else {
+                  _selectMenu(t.id);
+                }
+              },
               child: AnimatedContainer(
                 duration: const Duration(milliseconds: 200),
                 padding: const EdgeInsets.symmetric(vertical: 8),
@@ -690,16 +750,22 @@ class _HalamanBerandaState extends State<HalamanBeranda> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(tabs[i].$1, size: 20, color: active ? Colors.white : AppColors.textSecondary),
+                    Icon(t.icon, size: 20, color: active ? Colors.white : AppColors.textSecondary),
                     const SizedBox(height: 2),
-                    Text(tabs[i].$2,
-                        style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: active ? Colors.white : AppColors.textSecondary)),
+                    Text(
+                      t.label,
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w800,
+                        color: active ? Colors.white : AppColors.textSecondary,
+                      ),
+                    ),
                   ],
                 ),
               ),
             ),
           );
-        }),
+        }).toList(),
       ),
     );
   }
