@@ -25,6 +25,8 @@ import 'halaman_riwayat_retur.dart';
 import 'halaman_riwayat_stok.dart';
 import 'halaman_riwayat_transaksi.dart';
 import 'halaman_shift.dart';
+import 'halaman_langganan.dart';
+import 'halaman_notifikasi.dart';
 
 class _NavMenu {
   final String id;
@@ -80,6 +82,8 @@ class _HalamanBerandaState extends State<HalamanBeranda> {
         if (_canManage) const _NavMenu('pengguna', 'Pengguna', Icons.group_rounded),
         if (_canManage) const _NavMenu('toko', 'Pengaturan Toko', Icons.storefront_rounded),
         if (_isOwner) const _NavMenu('fitur', 'Fitur Cabang', Icons.tune_rounded),
+        if (_isOwner) const _NavMenu('langganan', 'Langganan', Icons.workspace_premium_rounded),
+        const _NavMenu('notifikasi', 'Notifikasi', Icons.notifications_rounded),
         const _NavMenu('printer', 'Printer', Icons.print_rounded),
         const _NavMenu('profil', 'Profil Saya', Icons.person_rounded),
       ];
@@ -196,6 +200,10 @@ class _HalamanBerandaState extends State<HalamanBeranda> {
         return const HalamanPrinter();
       case 'profil':
         return HalamanProfil(user: _user);
+      case 'langganan':
+        return HalamanLangganan(key: ValueKey('sub_${_store.storeId}'), store: _store);
+      case 'notifikasi':
+        return const HalamanNotifikasi();
       case 'beranda':
       default:
         return _buildDashboardContent(isDesktop);
