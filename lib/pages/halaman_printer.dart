@@ -5,6 +5,7 @@ import '../core/services/settings_service.dart';
 import '../core/theme/tema.dart';
 import '../widgets/glass_card.dart';
 import '../widgets/popup_notifikasi.dart';
+import '../core/services/permission_service.dart';
 
 class HalamanPrinter extends StatefulWidget {
   const HalamanPrinter({super.key});
@@ -44,6 +45,8 @@ class _HalamanPrinterState extends State<HalamanPrinter> {
   }
 
   Future<void> _scanBluetooth() async {
+    final allowed = await PermissionService.ensureBluetoothPermissions(context);
+    if (!allowed) return;
     setState(() => _scanningBt = true);
     try {
       final list = await PrinterService.scanBluetoothDevices();

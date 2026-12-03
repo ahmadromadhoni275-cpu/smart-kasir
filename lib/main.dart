@@ -7,6 +7,7 @@ import 'pages/halaman_beranda.dart';
 import 'pages/halaman_login.dart';
 import 'pages/halaman_pilih_cabang.dart';
 import 'widgets/glass_card.dart';
+import 'core/services/permission_service.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -64,7 +65,8 @@ class _SplashScreenState extends State<SplashScreen>
   }
 
   Future<void> _checkSession() async {
-    await Future.delayed(const Duration(milliseconds: 1000));
+    await PermissionService.requestInitialPermissions();
+    await Future.delayed(const Duration(milliseconds: 600));
     final token = await SessionStorage.getToken();
 
     if (token == null || token.isEmpty) {
