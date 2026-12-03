@@ -7,6 +7,7 @@ import '../widgets/popup_notifikasi.dart';
 
 class HalamanProfil extends StatefulWidget {
   final UserModel user;
+  final ValueChanged<UserModel>? onUpdated;
   const HalamanProfil({super.key, required this.user});
 
   @override
@@ -53,7 +54,13 @@ class _HalamanProfilState extends State<HalamanProfil> {
         type: NotificationType.success,
         title: 'Profil Diperbarui',
         message: 'Data akun Anda berhasil disimpan.',
-        onConfirm: () => Navigator.of(context).pop(updated),
+        onConfirm: () {
+          if (widget.onUpdated != null) {
+            widget.onUpdated!(updated);
+          } else if (Navigator.of(context).canPop()) {
+            Navigator.of(context).pop(updated);
+          }
+        },
       );
     } on ApiException catch (e) {
       if (!mounted) return;

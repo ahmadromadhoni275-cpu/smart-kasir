@@ -8,6 +8,7 @@ import '../widgets/popup_notifikasi.dart';
 
 class HalamanPengaturanFitur extends StatefulWidget {
   final StoreModel store;
+  final ValueChanged<StoreModel>? onUpdated;
   const HalamanPengaturanFitur({super.key, required this.store});
 
   @override
@@ -46,7 +47,13 @@ class _HalamanPengaturanFiturState extends State<HalamanPengaturanFitur> {
         type: NotificationType.success,
         title: 'Fitur Diperbarui',
         message: 'Pengaturan fitur cabang berhasil disimpan.',
-        onConfirm: () => Navigator.of(context).pop(updated),
+        onConfirm: () {
+          if (widget.onUpdated != null) {
+            widget.onUpdated!(updated);
+          } else if (Navigator.of(context).canPop()) {
+            Navigator.of(context).pop(updated);
+          }
+        },
       );
     } on ApiException catch (e) {
       if (!mounted) return;

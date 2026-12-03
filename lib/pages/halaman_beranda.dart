@@ -193,13 +193,24 @@ class _HalamanBerandaState extends State<HalamanBeranda> {
       case 'pengguna':
         return HalamanPengguna(key: ValueKey('usr_${_store.storeId}'), store: _store);
       case 'toko':
-        return HalamanPengaturanToko(key: ValueKey('toko_${_store.storeId}'), store: _store);
+        return HalamanPengaturanToko(
+          key: ValueKey('toko_${_store.storeId}'),
+          store: _store,
+          onUpdated: (updated) => setState(() => _store = updated),
+        );
       case 'fitur':
-        return HalamanPengaturanFitur(key: ValueKey('fitur_${_store.storeId}'), store: _store);
+        return HalamanPengaturanFitur(
+          key: ValueKey('fitur_${_store.storeId}'),
+          store: _store,
+          onUpdated: (updated) => setState(() => _store = updated),
+        );
       case 'printer':
         return const HalamanPrinter();
       case 'profil':
-        return HalamanProfil(user: _user);
+        return HalamanProfil(
+          user: _user,
+          onUpdated: (updated) => setState(() => _user = updated),
+        );
       case 'langganan':
         return HalamanLangganan(key: ValueKey('sub_${_store.storeId}'), store: _store);
       case 'notifikasi':

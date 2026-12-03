@@ -7,6 +7,7 @@ import '../widgets/popup_notifikasi.dart';
 
 class HalamanPengaturanToko extends StatefulWidget {
   final StoreModel store;
+  final ValueChanged<StoreModel>? onUpdated;
   const HalamanPengaturanToko({super.key, required this.store});
 
   @override
@@ -55,7 +56,13 @@ class _HalamanPengaturanTokoState extends State<HalamanPengaturanToko> {
         type: NotificationType.success,
         title: 'Tersimpan',
         message: 'Informasi toko & footer struk berhasil diperbarui.',
-        onConfirm: () => Navigator.of(context).pop(updated),
+        onConfirm: () {
+          if (widget.onUpdated != null) {
+            widget.onUpdated!(updated);
+          } else if (Navigator.of(context).canPop()) {
+            Navigator.of(context).pop(updated);
+          }
+        },
       );
     } on ApiException catch (e) {
       if (!mounted) return;
