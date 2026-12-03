@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../core/services/printer_service.dart';
 import '../core/theme/tema.dart';
 import '../models/auth_models.dart';
 import '../models/transaction_models.dart';
@@ -26,6 +27,73 @@ class HalamanHasilTransaksi extends StatelessWidget {
     return 'Rp $buf';
   }
 
+  Future<void> _printPhysical(BuildContext context) async {
+    PopupNotifikasi.showLoading(context, title: 'Mencetak Struk...', message: 'Menghubungkan ke printer.');
+    try {
+      await PrinterService.printTransactionPhysical(store, transaction);
+      if (!context.mounted) return;
+      PopupNotifikasi.close(context);
+      PopupNotifikasi.show(
+        context,
+        type: NotificationType.success,
+        title: 'Struk Tercetak',
+        message: 'Struk fisik berhasil dikirim ke printer.',
+      );
+    } catch (e) {
+      if (!context.mounted) return;
+      PopupNotifikasi.close(context);
+      PopupNotifikasi.show(
+        context,
+        type: NotificationType.warning,
+        title: 'Printer Gagal',
+        message: 'Transaksi tetap tersimpan aman. Anda dapat mencetak ulang.\n\nDetail: ${e.toString().replaceFirst('Exception: ', '')}',
+      );
+    }
+  }
+
+  Future<void> _printPdf(BuildContext context) async {
+    try {
+      await PrinterService.printPdfReceipt(store, transaction);
+    } catch (e) {
+      if (!context.mounted) return;
+      PopupNotifikasi.show(context, type: NotificationType.error, title: 'Gagal PDF', message: e.toString());
+    }
+  }
+
+  void _showShareOptions(BuildContext context) {
+    showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Padding(
+              padding: EdgeInsets.all(14),
+              child: Text('Bagikan Struk', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900)),
+            ),
+            ListTile(
+              leading: const Icon(Icons.picture_as_pdf_rounded, color: AppColors.error),
+              title: const Text('Bagikan sebagai File PDF'),
+              onTap: () {
+                Navigator.pop(ctx);
+                PrinterService.shareReceiptPdf(store, transaction);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.chat_rounded, color: AppColors.primaryEmerald),
+              title: const Text('Bagikan sebagai Teks (WhatsApp / Chat)'),
+              onTap: () {
+                Navigator.pop(ctx);
+                PrinterService.shareReceiptText(store, transaction);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = transaction;
@@ -43,10 +111,7 @@ class HalamanHasilTransaksi extends StatelessWidget {
                     Container(
                       width: 60,
                       height: 60,
-                      decoration: const BoxDecoration(
-                        color: AppColors.successBackground,
-                        shape: BoxShape.circle,
-                      ),
+                      decoration: const BoxDecoration(color: AppColors.successBackground, shape: BoxShape.circle),
                       child: const Icon(Icons.check_circle_rounded, color: AppColors.primaryEmerald, size: 38),
                     ),
                     const SizedBox(height: 10),
@@ -67,20 +132,23 @@ class HalamanHasilTransaksi extends StatelessWidget {
                     const SizedBox(height: 10),
                     _row('Tanggal', t.createdAt),
                     _row('Kasir', t.cashierName),
-                    if (t.tableName != null) _row('Meja', t.tableName!),
+                    if (t.tableName != null && t.tableName!.isNotEmpty) _row('Meja', t.tableName!),
                     const Divider(height: 20),
-                    ...t.items.map((i) => Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 3),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: Text('${i.productName} (${i.quantity}x ${_rp(i.price)})',
-                                    style: const TextStyle(fontSize: 13)),
-                              ),
-                              Text(_rp(i.subtotal), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
-                            ],
-                          ),
-                        )),
+                    ...t.items.map((i) {
+                      final tag = i.orderType != null ? ' • ${i.orderType == 'DINE_IN' ? 'Dine-In' : 'Takeaway'}' : '';
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 3),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text('${i.productName} (${i.quantity}x ${_rp(i.price)}$tag)',
+                                  style: const TextStyle(fontSize: 13)),
+                            ),
+                            Text(_rp(i.subtotal), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                          ],
+                        ),
+                      );
+                    }),
                     const Divider(height: 20),
                     _row('Subtotal', _rp(t.subtotal)),
                     if (t.discount > 0) _row('Diskon', '-${_rp(t.discount)}'),
@@ -104,23 +172,40 @@ class HalamanHasilTransaksi extends StatelessWidget {
               ),
               const SizedBox(height: 14),
               GradientButton(
-                label: 'Cetak / Cetak Ulang Struk',
+                label: 'Cetak Struk Fisik',
                 icon: Icons.print_rounded,
-                onPressed: () {
-                  PopupNotifikasi.show(
-                    context,
-                    type: NotificationType.info,
-                    title: 'Printer Struk 58/80 mm',
-                    message: 'Transaksi sudah tersimpan aman. Integrasi printer Bluetooth/USB/WiFi/LAN disiapkan pada Modul Pengaturan Printer.',
-                  );
-                },
+                onPressed: () => _printPhysical(context),
               ),
               const SizedBox(height: 10),
-              OutlinedButton(
-                style: OutlinedButton.styleFrom(
-                  minimumSize: const Size.fromHeight(48),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                ),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size.fromHeight(48),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                      ),
+                      icon: const Icon(Icons.picture_as_pdf_rounded, color: AppColors.error),
+                      label: const Text('Struk PDF'),
+                      onPressed: () => _printPdf(context),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size.fromHeight(48),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                      ),
+                      icon: const Icon(Icons.share_rounded, color: AppColors.smartBlue),
+                      label: const Text('Bagikan'),
+                      onPressed: () => _showShareOptions(context),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              TextButton(
                 onPressed: () => Navigator.of(context).pop(),
                 child: const Text('Kembali ke Kasir (Transaksi Baru)'),
               ),
