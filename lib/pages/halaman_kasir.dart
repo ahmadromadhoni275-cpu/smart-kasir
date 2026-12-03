@@ -10,6 +10,7 @@ import '../models/payment_method_models.dart';
 import '../models/product_models.dart';
 import '../models/shift_models.dart';
 import '../models/transaction_models.dart';
+import '../widgets/barcode_scanner_dialog.dart';
 import '../widgets/glass_card.dart';
 import '../widgets/popup_notifikasi.dart';
 import 'dialog_konfirmasi_pembayaran.dart';
@@ -31,6 +32,7 @@ class _HalamanKasirState extends State<HalamanKasir> {
   final _pmService = PaymentMethodService();
   final _txService = TransactionService();
   final _searchCtrl = TextEditingController();
+  final _tableCtrl = TextEditingController();
 
   ShiftModel? _activeShift;
   List<CategoryModel> _categories = [];
@@ -43,9 +45,6 @@ class _HalamanKasirState extends State<HalamanKasir> {
   bool _loading = true;
   String? _error;
 
-  // Pengaturan pesanan
-  String _orderType = 'TAKEAWAY';
-  String _tableName = '';
   double _discount = 0;
   double _tax = 0;
   String _notes = '';
@@ -60,6 +59,7 @@ class _HalamanKasirState extends State<HalamanKasir> {
   @override
   void dispose() {
     _searchCtrl.dispose();
+    _tableCtrl.dispose();
     super.dispose();
   }
 
@@ -80,7 +80,7 @@ class _HalamanKasirState extends State<HalamanKasir> {
       }
 
       final cats = await _productService.getCategories(onlyActive: true);
-      final prodRes = await _productService.getProducts(page: 1, perPage: 60);
+      final prodRes = await _productService.getProducts(page: 1, perPage: 80);
       final pms = await _pmService.getPaymentMethods(onlyActive: true);
       List<ProductModel> svcs = [];
       if (widget.store.enableServices) {
@@ -110,12 +110,59 @@ class _HalamanKasirState extends State<HalamanKasir> {
     try {
       final res = await _productService.getProducts(
         page: 1,
-        perPage: 60,
+        perPage: 80,
         search: _searchCtrl.text,
         categoryId: _selectedCategoryId,
       );
       if (mounted) setState(() => _products = res.items);
     } catch (_) {}
+  }
+
+  Future<void> _scanBarcodeAndAdd() async {
+    final code = await BarcodeScannerPage.scan(context);
+    if (code == null || code.isEmpty || !mounted) return;
+
+    // 1. Cari cepat di daftar produk yang sudah dimuat
+    ProductModel? found;
+    for (final p in _products) {
+      if (p.barcode == code || p.sku == code) {
+        found = p;
+        break;
+      }
+    }
+
+    // 2. Jika belum ketemu, cari ke server
+    if (found == null) {
+      try {
+        final res = await _productService.getProducts(page: 1, perPage: 10, search: code);
+        for (final p in res.items) {
+          if (p.barcode == code || p.sku == code) {
+            found = p;
+            break;
+          }
+        }
+        found ??= res.items.isNotEmpty ? res.items.first : null;
+      } catch (_) {}
+    }
+
+    if (!mounted) return;
+    if (found == null) {
+      PopupNotifikasi.show(
+        context,
+        type: NotificationType.warning,
+        title: 'Produk Tidak Ditemukan',
+        message: 'Tidak ada produk dengan barcode/SKU "$code".',
+      );
+      return;
+    }
+
+    _addToCart(found);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('${found.name} ditambahkan ke keranjang'),
+        duration: const Duration(seconds: 1),
+      ),
+    );
   }
 
   double get _subtotal => _cart.fold(0.0, (sum, e) => sum + e.lineSubtotal);
@@ -150,7 +197,7 @@ class _HalamanKasirState extends State<HalamanKasir> {
         return;
       }
       setState(() {
-        _cart.add(CartItem(product: item));
+        _cart.add(CartItem(product: item, orderType: 'TAKEAWAY'));
         _pendingIdempotencyKey = null;
       });
     }
@@ -187,7 +234,7 @@ class _HalamanKasirState extends State<HalamanKasir> {
         context,
         type: NotificationType.info,
         title: 'Belum Ada Layanan',
-        message: 'Tambahkan layanan terlebih dahulu di menu Produk → Layanan.',
+        message: 'Tambahkan layanan terlebih dahulu di menu Layanan.',
       );
       return;
     }
@@ -203,7 +250,7 @@ class _HalamanKasirState extends State<HalamanKasir> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('Pilih Layanan', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+            const Text('Tambah Jasa / Layanan', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
             const SizedBox(height: 10),
             Flexible(
               child: ListView.separated(
@@ -230,69 +277,49 @@ class _HalamanKasirState extends State<HalamanKasir> {
     );
   }
 
-  Future<void> _showOrderSettingsDialog() async {
-    String tempType = _orderType;
-    final tableCtrl = TextEditingController(text: _tableName);
+  Future<void> _showDiscountTaxDialog() async {
     final discCtrl = TextEditingController(text: _discount.toStringAsFixed(0));
     final taxCtrl = TextEditingController(text: _tax.toStringAsFixed(0));
     final noteCtrl = TextEditingController(text: _notes);
 
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModal) => AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-          title: const Text('Pengaturan Pesanan'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                DropdownButtonFormField<String>(
-                  value: tempType,
-                  decoration: const InputDecoration(labelText: 'Tipe Pesanan'),
-                  items: const [
-                    DropdownMenuItem(value: 'TAKEAWAY', child: Text('Takeaway (Bawa Pulang)')),
-                    DropdownMenuItem(value: 'DINE_IN', child: Text('Dine In (Makan di Tempat)')),
-                  ],
-                  onChanged: (v) => setModal(() => tempType = v ?? 'TAKEAWAY'),
-                ),
-                if (widget.store.enableTableNumber && tempType == 'DINE_IN') ...[
-                  const SizedBox(height: 10),
-                  TextField(controller: tableCtrl, decoration: const InputDecoration(labelText: 'Nomor / Nama Meja')),
-                ],
-                const SizedBox(height: 10),
-                TextField(
-                  controller: discCtrl,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'Diskon Transaksi (Rp)'),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: taxCtrl,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'Pajak (Rp)'),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: noteCtrl,
-                  maxLines: 2,
-                  decoration: const InputDecoration(labelText: 'Catatan Pesanan'),
-                ),
-              ],
-            ),
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Text('Diskon, Pajak & Catatan'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: discCtrl,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'Diskon Transaksi (Rp)'),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: taxCtrl,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'Pajak (Rp)'),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: noteCtrl,
+                maxLines: 2,
+                decoration: const InputDecoration(labelText: 'Catatan Pesanan'),
+              ),
+            ],
           ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
-            ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Terapkan')),
-          ],
         ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
+          ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Terapkan')),
+        ],
       ),
     );
 
     if (ok == true && mounted) {
       setState(() {
-        _orderType = tempType;
-        _tableName = tableCtrl.text.trim();
         _discount = double.tryParse(discCtrl.text.trim()) ?? 0;
         _tax = double.tryParse(taxCtrl.text.trim()) ?? 0;
         _notes = noteCtrl.text.trim();
@@ -316,7 +343,6 @@ class _HalamanKasirState extends State<HalamanKasir> {
 
     if (entries == null || entries.isEmpty || !mounted) return;
 
-    // Jika ada metode non-tunai, wajib konfirmasi penerimaan terlebih dahulu
     final hasNonCash = entries.any((e) => e.method != 'CASH');
     if (hasNonCash) {
       final confirmed = await showDialog<bool>(
@@ -346,21 +372,20 @@ class _HalamanKasirState extends State<HalamanKasir> {
         idempotencyKey: _pendingIdempotencyKey!,
         items: _cart,
         payments: entries,
-        orderType: _orderType,
+        orderType: widget.store.enableOrderType ? 'ENABLED' : 'TAKEAWAY',
         discount: _discount,
         tax: _tax,
-        tableName: _tableName,
+        tableName: widget.store.enableTableNumber ? _tableCtrl.text.trim() : null,
         notes: _notes,
       );
       if (!mounted) return;
       PopupNotifikasi.close(context);
 
-      // Reset keranjang setelah backend mengonfirmasi sukses
       setState(() {
         _cart.clear();
         _discount = 0;
         _tax = 0;
-        _tableName = '';
+        _tableCtrl.clear();
         _notes = '';
         _pendingIdempotencyKey = null;
       });
@@ -406,35 +431,14 @@ class _HalamanKasirState extends State<HalamanKasir> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      extendBodyBehindAppBar: true,
-      appBar: AppBar(
-        title: const Text('Kasir', style: TextStyle(fontWeight: FontWeight.w800)),
-        actions: [
-          if (widget.store.enableServices && _activeShift != null)
-            IconButton(
-              tooltip: 'Tambah Layanan',
-              icon: const Icon(Icons.design_services_rounded),
-              onPressed: _showAddServiceDialog,
-            ),
-          if (_activeShift != null)
-            IconButton(
-              tooltip: 'Pengaturan Pesanan',
-              icon: const Icon(Icons.tune_rounded),
-              onPressed: _showOrderSettingsDialog,
-            ),
-        ],
-      ),
-      body: CrystalBackground(
-        child: SafeArea(
-          child: _loading
-              ? const Center(child: CircularProgressIndicator(color: AppColors.smartBlue))
-              : _error != null
-                  ? Center(child: Text(_error!))
-                  : _activeShift == null
-                      ? _buildShiftRequired()
-                      : _buildPosBody(),
-        ),
-      ),
+      backgroundColor: Colors.transparent,
+      body: _loading
+          ? const Center(child: CircularProgressIndicator(color: AppColors.smartBlue))
+          : _error != null
+              ? Center(child: Text(_error!))
+              : _activeShift == null
+                  ? _buildShiftRequired()
+                  : _buildPosBody(),
     );
   }
 
@@ -448,16 +452,11 @@ class _HalamanKasirState extends State<HalamanKasir> {
             children: [
               const Icon(Icons.lock_clock_rounded, size: 54, color: AppColors.warning),
               const SizedBox(height: 12),
-              const Text(
-                'Shift Belum Dibuka',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: AppColors.textPrimary),
-              ),
+              const Text('Shift Belum Dibuka',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: AppColors.textPrimary)),
               const SizedBox(height: 6),
-              const Text(
-                'Buka shift kasir terlebih dahulu sebelum memproses transaksi.',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: AppColors.textSecondary),
-              ),
+              const Text('Buka shift kasir terlebih dahulu sebelum memproses transaksi.',
+                  textAlign: TextAlign.center, style: TextStyle(color: AppColors.textSecondary)),
               const SizedBox(height: 18),
               GradientButton(
                 label: 'Buka Shift Sekarang',
@@ -480,21 +479,35 @@ class _HalamanKasirState extends State<HalamanKasir> {
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+          padding: const EdgeInsets.fromLTRB(14, 6, 14, 8),
           child: Column(
             children: [
-              TextField(
-                controller: _searchCtrl,
-                textInputAction: TextInputAction.search,
-                onSubmitted: (_) => _reloadProducts(),
-                decoration: InputDecoration(
-                  hintText: 'Cari produk / scan barcode...',
-                  prefixIcon: const Icon(Icons.search_rounded, color: AppColors.smartBlue),
-                  suffixIcon: IconButton(
-                    icon: const Icon(Icons.refresh_rounded),
-                    onPressed: _reloadProducts,
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _searchCtrl,
+                      textInputAction: TextInputAction.search,
+                      onSubmitted: (_) => _reloadProducts(),
+                      decoration: InputDecoration(
+                        hintText: 'Cari produk / SKU / barcode...',
+                        prefixIcon: const Icon(Icons.search_rounded, color: AppColors.smartBlue),
+                        suffixIcon: IconButton(
+                          tooltip: 'Scan Barcode',
+                          icon: const Icon(Icons.qr_code_scanner_rounded, color: AppColors.smartBlue),
+                          onPressed: _scanBarcodeAndAdd,
+                        ),
+                      ),
+                    ),
                   ),
-                ),
+                  const SizedBox(width: 8),
+                  GlassCard(
+                    padding: const EdgeInsets.all(12),
+                    borderRadius: 14,
+                    onTap: _showDiscountTaxDialog,
+                    child: const Icon(Icons.discount_outlined, size: 22, color: AppColors.smartBlue),
+                  ),
+                ],
               ),
               const SizedBox(height: 8),
               SizedBox(
@@ -523,12 +536,12 @@ class _HalamanKasirState extends State<HalamanKasir> {
           child: _products.isEmpty
               ? const Center(child: Text('Produk tidak ditemukan'))
               : GridView.builder(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                  padding: const EdgeInsets.fromLTRB(14, 4, 14, 12),
                   gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                     crossAxisCount: 2,
                     crossAxisSpacing: 10,
                     mainAxisSpacing: 10,
-                    childAspectRatio: 1.25,
+                    mainAxisExtent: 120,
                   ),
                   itemCount: _products.length,
                   itemBuilder: (_, i) {
@@ -544,26 +557,23 @@ class _HalamanKasirState extends State<HalamanKasir> {
                           Row(
                             children: [
                               Expanded(
-                                child: Text(
-                                  p.name,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: AppColors.textPrimary),
-                                ),
+                                child: Text(p.name,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: AppColors.textPrimary)),
                               ),
                               if (inCart > 0)
                                 CircleAvatar(
                                   radius: 12,
                                   backgroundColor: AppColors.smartBlue,
-                                  child: Text('$inCart', style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w800)),
+                                  child: Text('$inCart',
+                                      style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w800)),
                                 ),
                             ],
                           ),
                           const Spacer(),
-                          Text(
-                            _rp(p.sellingPrice),
-                            style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14, color: AppColors.smartBlue),
-                          ),
+                          Text(_rp(p.sellingPrice),
+                              style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14, color: AppColors.smartBlue)),
                           Text(
                             'Stok: ${p.stock} ${p.unit}',
                             style: TextStyle(
@@ -578,7 +588,8 @@ class _HalamanKasirState extends State<HalamanKasir> {
                   },
                 ),
         ),
-        if (_cart.isNotEmpty) _buildCartPanel(),
+        // Panel Keranjang (selalu muncul jika ada item ATAU jika fitur jasa aktif agar mudah tambah jasa)
+        if (_cart.isNotEmpty || widget.store.enableServices) _buildCartPanel(),
       ],
     );
   }
@@ -596,11 +607,7 @@ class _HalamanKasirState extends State<HalamanKasir> {
         ),
         child: Text(
           label,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w700,
-            color: active ? Colors.white : AppColors.textPrimary,
-          ),
+          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: active ? Colors.white : AppColors.textPrimary),
         ),
       ),
     );
@@ -608,71 +615,144 @@ class _HalamanKasirState extends State<HalamanKasir> {
 
   Widget _buildCartPanel() {
     return GlassCard(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
       borderRadius: 22,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 150),
-            child: ListView.separated(
-              shrinkWrap: true,
-              itemCount: _cart.length,
-              separatorBuilder: (_, __) => const Divider(height: 10),
-              itemBuilder: (_, i) {
-                final c = _cart[i];
-                return Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(c.product.name, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
-                          Text(_rp(c.lineSubtotal), style: const TextStyle(fontSize: 12, color: AppColors.smartBlue, fontWeight: FontWeight.w700)),
-                        ],
+          // Baris fitur kondisional di bagian keranjang (Jasa & Nomor Meja)
+          if (widget.store.enableServices || widget.store.enableTableNumber) ...[
+            Row(
+              children: [
+                if (widget.store.enableServices)
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                    icon: const Icon(Icons.design_services_rounded, size: 16),
+                    label: const Text('+ Jasa', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                    onPressed: _showAddServiceDialog,
+                  ),
+                if (widget.store.enableServices && widget.store.enableTableNumber)
+                  const SizedBox(width: 8),
+                if (widget.store.enableTableNumber)
+                  Expanded(
+                    child: SizedBox(
+                      height: 38,
+                      child: TextField(
+                        controller: _tableCtrl,
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                        decoration: const InputDecoration(
+                          hintText: 'No. Meja (cth: Meja 04)',
+                          contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                          prefixIcon: Icon(Icons.table_restaurant_rounded, size: 16, color: AppColors.smartBlue),
+                        ),
                       ),
                     ),
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
-                      icon: const Icon(Icons.remove_circle_outline, color: AppColors.error),
-                      onPressed: () => _updateQty(i, -1),
-                    ),
-                    Text('${c.quantity}', style: const TextStyle(fontWeight: FontWeight.w900)),
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
-                      icon: const Icon(Icons.add_circle_outline, color: AppColors.primaryEmerald),
-                      onPressed: () => _updateQty(i, 1),
-                    ),
-                  ],
-                );
-              },
+                  ),
+              ],
             ),
-          ),
-          const Divider(height: 16),
-          Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('$_totalQty Item • $_orderType',
-                        style: const TextStyle(fontSize: 11, color: AppColors.textSecondary, fontWeight: FontWeight.w700)),
-                    Text(_rp(_grandTotal),
-                        style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w900, color: AppColors.textPrimary)),
-                  ],
-                ),
+            const SizedBox(height: 8),
+          ],
+
+          if (_cart.isNotEmpty) ...[
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 165),
+              child: ListView.separated(
+                shrinkWrap: true,
+                itemCount: _cart.length,
+                separatorBuilder: (_, __) => const Divider(height: 10),
+                itemBuilder: (_, i) {
+                  final c = _cart[i];
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(c.product.name, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
+                                Text(_rp(c.lineSubtotal),
+                                    style: const TextStyle(fontSize: 12, color: AppColors.smartBlue, fontWeight: FontWeight.w700)),
+                              ],
+                            ),
+                          ),
+                          // Pilihan Dine-In / Takeaway PER ITEM (hanya muncul jika enableOrderType aktif)
+                          if (widget.store.enableOrderType)
+                            InkWell(
+                              borderRadius: BorderRadius.circular(10),
+                              onTap: () {
+                                setState(() {
+                                  c.orderType = c.orderType == 'DINE_IN' ? 'TAKEAWAY' : 'DINE_IN';
+                                });
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                decoration: BoxDecoration(
+                                  color: c.orderType == 'DINE_IN'
+                                      ? AppColors.smartBlue.withAlpha(30)
+                                      : AppColors.successBackground,
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Text(
+                                  c.orderType == 'DINE_IN' ? 'Dine-In' : 'Takeaway',
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w800,
+                                    color: c.orderType == 'DINE_IN'
+                                        ? AppColors.smartBlue
+                                        : AppColors.primaryEmerald,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            icon: const Icon(Icons.remove_circle_outline, color: AppColors.error),
+                            onPressed: () => _updateQty(i, -1),
+                          ),
+                          Text('${c.quantity}', style: const TextStyle(fontWeight: FontWeight.w900)),
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            icon: const Icon(Icons.add_circle_outline, color: AppColors.primaryEmerald),
+                            onPressed: () => _updateQty(i, 1),
+                          ),
+                        ],
+                      ),
+                    ],
+                  );
+                },
               ),
-              SizedBox(
-                width: 150,
-                child: GradientButton(
-                  label: 'Bayar',
-                  icon: Icons.payments_rounded,
-                  height: 46,
-                  onPressed: _openPaymentFlow,
+            ),
+            const Divider(height: 14),
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('$_totalQty Item${_discount > 0 ? ' • Diskon ${_rp(_discount)}' : ''}',
+                          style: const TextStyle(fontSize: 11, color: AppColors.textSecondary, fontWeight: FontWeight.w700)),
+                      Text(_rp(_grandTotal),
+                          style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w900, color: AppColors.textPrimary)),
+                    ],
+                  ),
                 ),
-              ),
-            ],
-          ),
+                SizedBox(
+                  width: 140,
+                  child: GradientButton(
+                    label: 'Bayar',
+                    icon: Icons.payments_rounded,
+                    height: 46,
+                    onPressed: _openPaymentFlow,
+                  ),
+                ),
+              ],
+            ),
+          ],
         ],
       ),
     );

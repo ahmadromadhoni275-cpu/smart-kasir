@@ -5,21 +5,23 @@ class CartItem {
   int quantity;
   double discount;
   String? note;
+  String orderType;
 
   CartItem({
     required this.product,
     this.quantity = 1,
     this.discount = 0,
     this.note,
+    this.orderType = 'TAKEAWAY',
   });
 
   double get lineSubtotal => (product.sellingPrice * quantity) - discount;
 
-  Map<String, dynamic> toCheckoutJson(String orderType) => {
+  Map<String, dynamic> toCheckoutJson(bool enableOrderType) => {
         'product_id': product.productId,
         'quantity': quantity,
         'discount': discount,
-        'order_type': orderType,
+        'order_type': enableOrderType ? orderType : 'TAKEAWAY',
         if (note != null && note!.trim().isNotEmpty) 'note': note!.trim(),
       };
 }

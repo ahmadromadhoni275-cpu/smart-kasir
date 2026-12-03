@@ -4,6 +4,7 @@ import '../core/services/product_service.dart';
 import '../core/theme/tema.dart';
 import '../models/auth_models.dart';
 import '../models/product_models.dart';
+import '../widgets/barcode_scanner_dialog.dart';
 import '../widgets/glass_card.dart';
 import '../widgets/popup_notifikasi.dart';
 
@@ -65,6 +66,13 @@ class _HalamanEditProdukState extends State<HalamanEditProduk> {
     _minStockCtrl.dispose();
     _unitCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _scanBarcode() async {
+    final code = await BarcodeScannerPage.scan(context);
+    if (code != null && code.isNotEmpty && mounted) {
+      setState(() => _barcodeCtrl.text = code);
+    }
   }
 
   Future<void> _submit() async {
@@ -139,9 +147,26 @@ class _HalamanEditProdukState extends State<HalamanEditProduk> {
                     const SizedBox(height: 12),
                     Row(
                       children: [
-                        Expanded(child: TextFormField(controller: _skuCtrl, decoration: const InputDecoration(labelText: 'SKU'))),
+                        Expanded(
+                          child: TextFormField(
+                            controller: _skuCtrl,
+                            decoration: const InputDecoration(labelText: 'SKU'),
+                          ),
+                        ),
                         const SizedBox(width: 10),
-                        Expanded(child: TextFormField(controller: _barcodeCtrl, decoration: const InputDecoration(labelText: 'Barcode'))),
+                        Expanded(
+                          child: TextFormField(
+                            controller: _barcodeCtrl,
+                            decoration: InputDecoration(
+                              labelText: 'Barcode',
+                              suffixIcon: IconButton(
+                                tooltip: 'Scan Barcode',
+                                icon: const Icon(Icons.qr_code_scanner_rounded, color: AppColors.smartBlue),
+                                onPressed: _scanBarcode,
+                              ),
+                            ),
+                          ),
+                        ),
                       ],
                     ),
                     const SizedBox(height: 12),

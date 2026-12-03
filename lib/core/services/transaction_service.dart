@@ -33,7 +33,7 @@ class TransactionService {
           'tax': tax,
           if (tableName != null && tableName.trim().isNotEmpty) 'table_name': tableName.trim(),
           if (notes != null && notes.trim().isNotEmpty) 'notes': notes.trim(),
-          'items': items.map((e) => e.toCheckoutJson(orderType)).toList(),
+          'items': items.map((e) => e.toCheckoutJson(orderType == 'ENABLED')).toList(),
           'payments': payments.map((e) => e.toCheckoutJson()).toList(),
         },
       );

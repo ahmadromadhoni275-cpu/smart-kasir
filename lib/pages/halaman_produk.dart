@@ -4,6 +4,7 @@ import '../core/services/product_service.dart';
 import '../core/theme/tema.dart';
 import '../models/auth_models.dart';
 import '../models/product_models.dart';
+import '../widgets/barcode_scanner_dialog.dart';
 import '../widgets/glass_card.dart';
 import 'halaman_detail_produk.dart';
 import 'halaman_kategori.dart';
@@ -99,6 +100,14 @@ class _HalamanProdukState extends State<HalamanProduk> {
     }
   }
 
+  Future<void> _scanAndSearch() async {
+    final code = await BarcodeScannerPage.scan(context);
+    if (code != null && code.isNotEmpty && mounted) {
+      setState(() => _searchCtrl.text = code);
+      _loadProducts(reset: true);
+    }
+  }
+
   String _rp(double value) {
     final s = value.toStringAsFixed(0);
     final buf = StringBuffer();
@@ -175,19 +184,30 @@ class _HalamanProdukState extends State<HalamanProduk> {
                     TextField(
                       controller: _searchCtrl,
                       textInputAction: TextInputAction.search,
+                      onChanged: (_) => setState(() {}),
                       onSubmitted: (_) => _loadProducts(reset: true),
                       decoration: InputDecoration(
                         hintText: 'Cari nama, SKU, atau barcode...',
                         prefixIcon: const Icon(Icons.search_rounded, color: AppColors.smartBlue),
-                        suffixIcon: _searchCtrl.text.isNotEmpty
-                            ? IconButton(
+                        suffixIcon: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              tooltip: 'Scan Barcode',
+                              icon: const Icon(Icons.qr_code_scanner_rounded, color: AppColors.smartBlue),
+                              onPressed: _scanAndSearch,
+                            ),
+                            if (_searchCtrl.text.isNotEmpty)
+                              IconButton(
                                 icon: const Icon(Icons.clear_rounded),
                                 onPressed: () {
                                   _searchCtrl.clear();
+                                  setState(() {});
                                   _loadProducts(reset: true);
                                 },
-                              )
-                            : null,
+                              ),
+                          ],
+                        ),
                       ),
                     ),
                     const SizedBox(height: 10),
