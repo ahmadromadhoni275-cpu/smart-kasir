@@ -9,7 +9,7 @@ import '../widgets/popup_notifikasi.dart';
 class HalamanPengaturanFitur extends StatefulWidget {
   final StoreModel store;
   final ValueChanged<StoreModel>? onUpdated;
-  const HalamanPengaturanFitur({super.key, required this.store});
+  const HalamanPengaturanFitur({super.key, required this.store, this.onUpdated});
 
   @override
   State<HalamanPengaturanFitur> createState() => _HalamanPengaturanFiturState();

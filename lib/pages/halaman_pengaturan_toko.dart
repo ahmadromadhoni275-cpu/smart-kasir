@@ -8,7 +8,7 @@ import '../widgets/popup_notifikasi.dart';
 class HalamanPengaturanToko extends StatefulWidget {
   final StoreModel store;
   final ValueChanged<StoreModel>? onUpdated;
-  const HalamanPengaturanToko({super.key, required this.store});
+  const HalamanPengaturanToko({super.key, required this.store, this.onUpdated});
 
   @override
   State<HalamanPengaturanToko> createState() => _HalamanPengaturanTokoState();

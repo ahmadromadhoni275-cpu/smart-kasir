@@ -8,7 +8,7 @@ import '../widgets/popup_notifikasi.dart';
 class HalamanProfil extends StatefulWidget {
   final UserModel user;
   final ValueChanged<UserModel>? onUpdated;
-  const HalamanProfil({super.key, required this.user});
+  const HalamanProfil({super.key, required this.user, this.onUpdated});
 
   @override
   State<HalamanProfil> createState() => _HalamanProfilState();
