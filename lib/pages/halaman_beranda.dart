@@ -28,6 +28,7 @@ import 'halaman_shift.dart';
 import 'halaman_langganan.dart';
 import 'halaman_notifikasi.dart';
 import 'halaman_tentang.dart';
+import 'halaman_referral.dart';
 
 class _NavMenu {
   final String id;
@@ -84,6 +85,7 @@ class _HalamanBerandaState extends State<HalamanBeranda> {
         if (_canManage) const _NavMenu('toko', 'Pengaturan Toko', Icons.storefront_rounded),
         if (_isOwner) const _NavMenu('fitur', 'Fitur Cabang', Icons.tune_rounded),
         if (_isOwner) const _NavMenu('langganan', 'Langganan', Icons.workspace_premium_rounded),
+        if (_isOwner) const _NavMenu('referral', 'Referral & Hadiah', Icons.card_giftcard_rounded),
         const _NavMenu('notifikasi', 'Notifikasi', Icons.notifications_rounded),
         const _NavMenu('printer', 'Printer', Icons.print_rounded),
         const _NavMenu('profil', 'Profil Saya', Icons.person_rounded),
@@ -228,6 +230,8 @@ class _HalamanBerandaState extends State<HalamanBeranda> {
         return const HalamanNotifikasi();
       case 'tentang':
         return const HalamanTentang();
+      case 'referral':
+        return const HalamanReferral();
       case 'beranda':
       default:
         return _buildDashboardContent(isDesktop);

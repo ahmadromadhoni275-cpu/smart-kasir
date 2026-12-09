@@ -1,60 +1,35 @@
-import 'package:dio/dio.dart';
-import '../network/api_client.dart';
-import '../../models/referral_model.dart';
+import '../network/dio_client.dart';
 
 class ReferralService {
-  // Menggunakan ApiClient yang sudah mengatur Token JWT secara otomatis
-  final Dio _dio = ApiClient().dio;
+  final _dio = DioClient.instance;
 
-  Future<ReferralSummaryModel> getSummary() async {
+  Future<dynamic> getOverview() async {
     try {
-      final response = await _dio.get('/referral/summary');
-      
-      if (response.statusCode == 200 && response.data['status'] == 'success') {
-         // Data dari API langsung diubah menjadi Model (Bukan dynamic lagi)
-         return ReferralSummaryModel.fromJson(response.data['data']);
-      }
-      throw Exception(response.data['message'] ?? 'Gagal memuat ringkasan referral');
-    } on DioException catch (e) {
-      throw Exception(e.response?.data['message'] ?? 'Kesalahan jaringan saat memuat data');
+      final res = await _dio.get('/referral/overview');
+      return res.data['data'];
+    } catch (e) {
+      throw DioClient.parseError(e);
     }
   }
 
-  Future<List<dynamic>> getHistory() async {
+  Future<dynamic> claimReward({
+    required int tierRewardId,
+    String? recipientName,
+    String? recipientPhone,
+    String? recipientAddress,
+    String? recipientPostalCode,
+  }) async {
     try {
-      final response = await _dio.get('/referral/history');
-      
-      if (response.statusCode == 200 && response.data['status'] == 'success') {
-         return response.data['data'] ?? [];
-      }
-      throw Exception('Gagal memuat riwayat referral');
-    } on DioException catch (e) {
-      throw Exception(e.response?.data['message'] ?? 'Kesalahan jaringan');
-    }
-  }
-  
-  Future<dynamic> getRewards() async {
-    try {
-      final response = await _dio.get('/referral/rewards');
-      
-      if (response.statusCode == 200 && response.data['status'] == 'success') {
-         return response.data['data'];
-      }
-      throw Exception('Gagal memuat hadiah referral');
-    } on DioException catch (e) {
-      throw Exception(e.response?.data['message'] ?? 'Kesalahan jaringan');
-    }
-  }
-
-  Future<void> claimReward(String rewardId) async {
-    try {
-      final response = await _dio.post('/referral/rewards/$rewardId/claim');
-      
-      if (response.statusCode != 201 && response.statusCode != 200) {
-        throw Exception(response.data['message'] ?? 'Gagal mengklaim hadiah');
-      }
-    } on DioException catch (e) {
-      throw Exception(e.response?.data['message'] ?? 'Kesalahan jaringan saat mengklaim');
+      final res = await _dio.post('/referral/claim', data: {
+        'referral_tier_reward_id': tierRewardId,
+        if (recipientName != null) 'recipient_name': recipientName,
+        if (recipientPhone != null) 'recipient_phone': recipientPhone,
+        if (recipientAddress != null) 'recipient_address': recipientAddress,
+        if (recipientPostalCode != null) 'recipient_postal_code': recipientPostalCode,
+      });
+      return res.data;
+    } catch (e) {
+      throw DioClient.parseError(e);
     }
   }
 }

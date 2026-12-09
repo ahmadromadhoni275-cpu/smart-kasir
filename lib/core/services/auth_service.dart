@@ -33,14 +33,17 @@ class AuthService {
     required String email,
     required String phone,
     required String password,
+    String? referralCode,
   }) async {
     try {
+      final ref = referralCode?.trim().toUpperCase() ?? '';
       final res = await _dio.post('/auth/register', data: {
         'name': name.trim(),
         'business_name': businessName.trim(),
         'email': email.trim(),
         'phone': phone.trim(),
         'password': password,
+        if (ref.isNotEmpty) 'referral_code': ref,
       });
       return Map<String, dynamic>.from(res.data['data'] as Map);
     } catch (e) {
