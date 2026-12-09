@@ -3,6 +3,7 @@ import '../core/network/dio_client.dart';
 import '../core/services/payment_method_service.dart';
 import '../core/services/product_service.dart';
 import '../core/services/shift_service.dart';
+import '../core/services/subscription_service.dart';
 import '../core/services/transaction_service.dart';
 import '../core/theme/tema.dart';
 import '../models/auth_models.dart';
@@ -16,6 +17,7 @@ import '../widgets/popup_notifikasi.dart';
 import 'dialog_konfirmasi_pembayaran.dart';
 import 'dialog_pembayaran.dart';
 import 'halaman_hasil_transaksi.dart';
+import 'halaman_langganan.dart';
 import 'halaman_shift.dart';
 
 class HalamanKasir extends StatefulWidget {
@@ -43,6 +45,7 @@ class _HalamanKasirState extends State<HalamanKasir> {
   final List<CartItem> _cart = [];
   int? _selectedCategoryId;
   bool _loading = true;
+  bool _subscriptionActive = true;
   String? _error;
 
   double _discount = 0;
@@ -69,6 +72,18 @@ class _HalamanKasirState extends State<HalamanKasir> {
       _error = null;
     });
     try {
+      final subData = await SubscriptionService().getOverview();
+      final subActive = subData?['current']?['has_active_subscription'] == true;
+      if (!mounted) return;
+      if (!subActive) {
+        setState(() {
+          _subscriptionActive = false;
+          _loading = false;
+        });
+        return;
+      }
+      _subscriptionActive = true;
+
       final shift = await _shiftService.getActiveShift();
       if (!mounted) return;
       if (shift == null) {
@@ -122,7 +137,6 @@ class _HalamanKasirState extends State<HalamanKasir> {
     final code = await BarcodeScannerPage.scan(context);
     if (code == null || code.isEmpty || !mounted) return;
 
-    // 1. Cari cepat di daftar produk yang sudah dimuat
     ProductModel? found;
     for (final p in _products) {
       if (p.barcode == code || p.sku == code) {
@@ -131,7 +145,6 @@ class _HalamanKasirState extends State<HalamanKasir> {
       }
     }
 
-    // 2. Jika belum ketemu, cari ke server
     if (found == null) {
       try {
         final res = await _productService.getProducts(page: 1, perPage: 10, search: code);
@@ -436,9 +449,55 @@ class _HalamanKasirState extends State<HalamanKasir> {
           ? const Center(child: CircularProgressIndicator(color: AppColors.smartBlue))
           : _error != null
               ? Center(child: Text(_error!))
-              : _activeShift == null
-                  ? _buildShiftRequired()
-                  : _buildPosBody(),
+              : !_subscriptionActive
+                  ? _buildSubscriptionExpired()
+                  : _activeShift == null
+                      ? _buildShiftRequired()
+                      : _buildPosBody(),
+    );
+  }
+
+  Widget _buildSubscriptionExpired() {
+    final isOwner = widget.store.role == 'OWNER';
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: GlassCard(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.lock_outline_rounded, size: 58, color: AppColors.error),
+              const SizedBox(height: 12),
+              const Text(
+                'Masa Aktif Langganan Habis',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: AppColors.textPrimary),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                isOwner
+                    ? 'Halaman Kasir dikunci sementara karena masa aktif paket telah berakhir. Perpanjang langganan untuk kembali bertransaksi.'
+                    : 'Halaman Kasir dikunci sementara karena masa aktif langganan toko telah habis. Silakan hubungi Pemilik Toko (Owner) untuk perpanjangan.',
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 13, height: 1.5, color: AppColors.textSecondary),
+              ),
+              if (isOwner) ...[
+                const SizedBox(height: 18),
+                GradientButton(
+                  label: 'Perpanjang Langganan',
+                  icon: Icons.workspace_premium_rounded,
+                  onPressed: () async {
+                    await Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => HalamanLangganan(store: widget.store)),
+                    );
+                    _initData();
+                  },
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
     );
   }
 
@@ -588,7 +647,6 @@ class _HalamanKasirState extends State<HalamanKasir> {
                   },
                 ),
         ),
-        // Panel Keranjang (selalu muncul jika ada item ATAU jika fitur jasa aktif agar mudah tambah jasa)
         if (_cart.isNotEmpty || widget.store.enableServices) _buildCartPanel(),
       ],
     );
@@ -620,7 +678,6 @@ class _HalamanKasirState extends State<HalamanKasir> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          // Baris fitur kondisional di bagian keranjang (Jasa & Nomor Meja)
           if (widget.store.enableServices || widget.store.enableTableNumber) ...[
             Row(
               children: [
@@ -665,62 +722,56 @@ class _HalamanKasirState extends State<HalamanKasir> {
                 separatorBuilder: (_, __) => const Divider(height: 10),
                 itemBuilder: (_, i) {
                   final c = _cart[i];
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  return Row(
                     children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(c.product.name, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
-                                Text(_rp(c.lineSubtotal),
-                                    style: const TextStyle(fontSize: 12, color: AppColors.smartBlue, fontWeight: FontWeight.w700)),
-                              ],
-                            ),
-                          ),
-                          // Pilihan Dine-In / Takeaway PER ITEM (hanya muncul jika enableOrderType aktif)
-                          if (widget.store.enableOrderType)
-                            InkWell(
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(c.product.name, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
+                            Text(_rp(c.lineSubtotal),
+                                style: const TextStyle(fontSize: 12, color: AppColors.smartBlue, fontWeight: FontWeight.w700)),
+                          ],
+                        ),
+                      ),
+                      if (widget.store.enableOrderType)
+                        InkWell(
+                          borderRadius: BorderRadius.circular(10),
+                          onTap: () {
+                            setState(() {
+                              c.orderType = c.orderType == 'DINE_IN' ? 'TAKEAWAY' : 'DINE_IN';
+                            });
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: c.orderType == 'DINE_IN'
+                                  ? AppColors.smartBlue.withAlpha(30)
+                                  : AppColors.successBackground,
                               borderRadius: BorderRadius.circular(10),
-                              onTap: () {
-                                setState(() {
-                                  c.orderType = c.orderType == 'DINE_IN' ? 'TAKEAWAY' : 'DINE_IN';
-                                });
-                              },
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                                decoration: BoxDecoration(
-                                  color: c.orderType == 'DINE_IN'
-                                      ? AppColors.smartBlue.withAlpha(30)
-                                      : AppColors.successBackground,
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: Text(
-                                  c.orderType == 'DINE_IN' ? 'Dine-In' : 'Takeaway',
-                                  style: TextStyle(
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.w800,
-                                    color: c.orderType == 'DINE_IN'
-                                        ? AppColors.smartBlue
-                                        : AppColors.primaryEmerald,
-                                  ),
-                                ),
+                            ),
+                            child: Text(
+                              c.orderType == 'DINE_IN' ? 'Dine-In' : 'Takeaway',
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w800,
+                                color: c.orderType == 'DINE_IN'
+                                    ? AppColors.smartBlue
+                                    : AppColors.primaryEmerald,
                               ),
                             ),
-                          IconButton(
-                            visualDensity: VisualDensity.compact,
-                            icon: const Icon(Icons.remove_circle_outline, color: AppColors.error),
-                            onPressed: () => _updateQty(i, -1),
                           ),
-                          Text('${c.quantity}', style: const TextStyle(fontWeight: FontWeight.w900)),
-                          IconButton(
-                            visualDensity: VisualDensity.compact,
-                            icon: const Icon(Icons.add_circle_outline, color: AppColors.primaryEmerald),
-                            onPressed: () => _updateQty(i, 1),
-                          ),
-                        ],
+                        ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.remove_circle_outline, color: AppColors.error),
+                        onPressed: () => _updateQty(i, -1),
+                      ),
+                      Text('${c.quantity}', style: const TextStyle(fontWeight: FontWeight.w900)),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.add_circle_outline, color: AppColors.primaryEmerald),
+                        onPressed: () => _updateQty(i, 1),
                       ),
                     ],
                   );

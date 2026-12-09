@@ -27,6 +27,7 @@ import 'halaman_riwayat_transaksi.dart';
 import 'halaman_shift.dart';
 import 'halaman_langganan.dart';
 import 'halaman_notifikasi.dart';
+import 'halaman_tentang.dart';
 
 class _NavMenu {
   final String id;
@@ -86,6 +87,8 @@ class _HalamanBerandaState extends State<HalamanBeranda> {
         const _NavMenu('notifikasi', 'Notifikasi', Icons.notifications_rounded),
         const _NavMenu('printer', 'Printer', Icons.print_rounded),
         const _NavMenu('profil', 'Profil Saya', Icons.person_rounded),
+        const _NavMenu('tentang', 'Tentang & Bantuan', Icons.info_outline_rounded),
+
       ];
 
   @override
@@ -216,6 +219,8 @@ class _HalamanBerandaState extends State<HalamanBeranda> {
       case 'notifikasi':
         return const HalamanNotifikasi();
       case 'beranda':
+      case 'tentang':
+        return const HalamanTentang();
       default:
         return _buildDashboardContent(isDesktop);
     }
