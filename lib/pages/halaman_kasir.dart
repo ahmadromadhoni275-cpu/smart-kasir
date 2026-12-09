@@ -22,7 +22,13 @@ import 'halaman_shift.dart';
 
 class HalamanKasir extends StatefulWidget {
   final StoreModel store;
-  const HalamanKasir({super.key, required this.store});
+  final VoidCallback? onOpenSubscription;
+
+  const HalamanKasir({
+    super.key,
+    required this.store,
+    this.onOpenSubscription,
+  });
 
   @override
   State<HalamanKasir> createState() => _HalamanKasirState();
@@ -486,11 +492,14 @@ class _HalamanKasirState extends State<HalamanKasir> {
                 GradientButton(
                   label: 'Perpanjang Langganan',
                   icon: Icons.workspace_premium_rounded,
-                  onPressed: () async {
-                    await Navigator.of(context).push(
-                      MaterialPageRoute(builder: (_) => HalamanLangganan(store: widget.store)),
-                    );
-                    _initData();
+                  onPressed: () {
+                    if (widget.onOpenSubscription != null) {
+                      widget.onOpenSubscription!();
+                    } else {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => HalamanLangganan(store: widget.store)),
+                      );
+                    }
                   },
                 ),
               ],

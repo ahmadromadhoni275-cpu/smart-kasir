@@ -174,13 +174,21 @@ class _HalamanBerandaState extends State<HalamanBeranda> {
   Widget _buildActivePage(bool isDesktop) {
     switch (_activeMenuId) {
       case 'kasir':
-        return HalamanKasir(key: ValueKey('kasir_${_store.storeId}'), store: _store);
+        return HalamanKasir(
+          key: ValueKey('kasir_${_store.storeId}'),
+          store: _store,
+          onOpenSubscription: () => _selectMenu('langganan'),
+        );
       case 'transaksi':
         return HalamanRiwayatTransaksi(key: ValueKey('tx_${_store.storeId}'), store: _store);
       case 'retur':
         return HalamanRiwayatRetur(key: ValueKey('ret_${_store.storeId}'), store: _store);
       case 'shift':
-        return HalamanShift(key: ValueKey('shift_${_store.storeId}'), store: _store);
+        return HalamanShift(
+          key: ValueKey('shift_${_store.storeId}'),
+          store: _store,
+          onOpenSubscription: () => _selectMenu('langganan'),
+        );
       case 'produk':
         return HalamanProduk(key: ValueKey('prod_${_store.storeId}'), store: _store);
       case 'kategori':

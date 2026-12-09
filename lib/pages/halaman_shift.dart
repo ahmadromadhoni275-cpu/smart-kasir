@@ -1,17 +1,25 @@
 import 'package:flutter/material.dart';
 import '../core/network/dio_client.dart';
 import '../core/services/shift_service.dart';
+import '../core/services/subscription_service.dart';
 import '../core/theme/tema.dart';
 import '../models/auth_models.dart';
 import '../models/shift_models.dart';
 import '../widgets/glass_card.dart';
 import '../widgets/popup_notifikasi.dart';
+import 'halaman_langganan.dart';
 import 'halaman_laporan_shift.dart';
 import 'halaman_riwayat_shift.dart';
 
 class HalamanShift extends StatefulWidget {
   final StoreModel store;
-  const HalamanShift({super.key, required this.store});
+  final VoidCallback? onOpenSubscription;
+
+  const HalamanShift({
+    super.key,
+    required this.store,
+    this.onOpenSubscription,
+  });
 
   @override
   State<HalamanShift> createState() => _HalamanShiftState();
@@ -24,6 +32,7 @@ class _HalamanShiftState extends State<HalamanShift> {
 
   ShiftModel? _activeShift;
   bool _loading = true;
+  bool _subscriptionActive = true;
   String? _error;
 
   @override
@@ -45,9 +54,12 @@ class _HalamanShiftState extends State<HalamanShift> {
       _error = null;
     });
     try {
+      final subData = await SubscriptionService().getOverview();
+      final subActive = subData?['current']?['has_active_subscription'] == true;
       final shift = await _service.getActiveShift();
       if (!mounted) return;
       setState(() {
+        _subscriptionActive = subActive;
         _activeShift = shift;
         _loading = false;
       });
@@ -314,9 +326,61 @@ class _HalamanShiftState extends State<HalamanShift> {
                         ),
                       ),
                     )
-                  : _activeShift == null
-                      ? _buildOpenShiftForm()
-                      : _buildActiveShiftView(_activeShift!),
+                  : _activeShift != null
+                      ? _buildActiveShiftView(_activeShift!)
+                      : !_subscriptionActive
+                          ? _buildSubscriptionExpired()
+                          : _buildOpenShiftForm(),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSubscriptionExpired() {
+    final isOwner = widget.store.role == 'OWNER';
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 440),
+          child: GlassCard(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.lock_outline_rounded, size: 58, color: AppColors.error),
+                const SizedBox(height: 12),
+                const Text(
+                  'Masa Aktif Langganan Habis',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: AppColors.textPrimary),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  isOwner
+                      ? 'Halaman Shift Kasir dikunci sementara karena masa aktif paket telah berakhir. Perpanjang langganan untuk kembali membuka shift.'
+                      : 'Halaman Shift Kasir dikunci sementara karena masa aktif langganan toko telah habis. Silakan hubungi Pemilik Toko (Owner) untuk perpanjangan.',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 13, height: 1.5, color: AppColors.textSecondary),
+                ),
+                if (isOwner) ...[
+                  const SizedBox(height: 18),
+                  GradientButton(
+                    label: 'Perpanjang Langganan',
+                    icon: Icons.workspace_premium_rounded,
+                    onPressed: () {
+                      if (widget.onOpenSubscription != null) {
+                        widget.onOpenSubscription!();
+                      } else {
+                        Navigator.of(context).push(
+                          MaterialPageRoute(builder: (_) => HalamanLangganan(store: widget.store)),
+                        );
+                      }
+                    },
+                  ),
+                ],
+              ],
+            ),
+          ),
         ),
       ),
     );
