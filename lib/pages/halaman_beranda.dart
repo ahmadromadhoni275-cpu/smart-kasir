@@ -218,9 +218,9 @@ class _HalamanBerandaState extends State<HalamanBeranda> {
         return HalamanLangganan(key: ValueKey('sub_${_store.storeId}'), store: _store);
       case 'notifikasi':
         return const HalamanNotifikasi();
-      case 'beranda':
       case 'tentang':
         return const HalamanTentang();
+      case 'beranda':
       default:
         return _buildDashboardContent(isDesktop);
     }
