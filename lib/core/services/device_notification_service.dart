@@ -1,0 +1,187 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:math';
+import 'package:flutter/material.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../network/dio_client.dart';
+
+class DeviceNotificationService {
+  static final DeviceNotificationService instance = DeviceNotificationService._();
+  DeviceNotificationService._();
+
+  static const String _prefDeviceIdKey = 'smartkasir_device_id';
+  static const String _prefLastNotifIdKey = 'smartkasir_last_notif_id';
+  static const String _channelId = 'smartkasir_broadcast_channel';
+  static const String _channelName = 'Notifikasi Smart Kasir';
+
+  final FlutterLocalNotificationsPlugin _localNotif = FlutterLocalNotificationsPlugin();
+  bool _initialized = false;
+  Timer? _pollingTimer;
+  String? _cachedDeviceId;
+  VoidCallback? _onTapCallback;
+
+  Future<void> _initLocalNotifications() async {
+    if (_initialized) return;
+
+    const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
+    const initSettings = InitializationSettings(android: androidInit);
+
+    await _localNotif.initialize(
+      initSettings,
+      onDidReceiveNotificationResponse: (_) {
+        _onTapCallback?.call();
+      },
+    );
+
+    final androidPlugin = _localNotif.resolvePlatformSpecificImplementation<
+        AndroidFlutterLocalNotificationsPlugin>();
+    if (androidPlugin != null) {
+      await androidPlugin.requestNotificationsPermission();
+      await androidPlugin.createNotificationChannel(
+        const AndroidNotificationChannel(
+          _channelId,
+          _channelName,
+          description: 'Pemberitahuan sistem, promo, dan pesan perangkat Smart Kasir',
+          importance: Importance.max,
+          playSound: true,
+          enableVibration: true,
+        ),
+      );
+    }
+
+    _initialized = true;
+  }
+
+  Future<String> getOrCreateDeviceId() async {
+    if (_cachedDeviceId != null && _cachedDeviceId!.isNotEmpty) {
+      return _cachedDeviceId!;
+    }
+    final prefs = await SharedPreferences.getInstance();
+    var id = prefs.getString(_prefDeviceIdKey);
+    if (id == null || id.isEmpty) {
+      final rand = Random.secure();
+      final hex = List.generate(
+        8,
+        (_) => rand.nextInt(16).toRadixString(16),
+      ).join().toUpperCase();
+      final os = Platform.operatingSystem.toUpperCase();
+      id = 'SK-$os-${DateTime.now().millisecondsSinceEpoch.toRadixString(36).toUpperCase()}-$hex';
+      await prefs.setString(_prefDeviceIdKey, id);
+    }
+    _cachedDeviceId = id;
+    return id;
+  }
+
+  String getDeviceName() {
+    try {
+      final host = Platform.localHostname;
+      final os = Platform.operatingSystem;
+      return '$os ($host)';
+    } catch (_) {
+      return 'Android Device';
+    }
+  }
+
+  Future<void> registerCurrentDevice({String? fcmToken}) async {
+    try {
+      final deviceId = await getOrCreateDeviceId();
+      await DioClient.instance.post(
+        '/devices/register',
+        data: {
+          'device_id': deviceId,
+          'device_name': getDeviceName(),
+          if (fcmToken != null && fcmToken.isNotEmpty) 'fcm_token': fcmToken,
+        },
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _showAndroidStatusBarNotif({
+    required int id,
+    required String title,
+    required String body,
+  }) async {
+    await _initLocalNotifications();
+    const androidDetails = AndroidNotificationDetails(
+      _channelId,
+      _channelName,
+      channelDescription: 'Pemberitahuan sistem, promo, dan pesan perangkat Smart Kasir',
+      importance: Importance.max,
+      priority: Priority.high,
+      playSound: true,
+      enableVibration: true,
+      styleInformation: BigTextStyleInformation(''),
+    );
+    const details = NotificationDetails(android: androidDetails);
+    await _localNotif.show(id, title, body, details);
+  }
+
+  Future<void> startListening(
+    BuildContext context, {
+    ValueChanged<int>? onUnreadChanged,
+    VoidCallback? onNotificationTap,
+  }) async {
+    stopListening();
+    _onTapCallback = onNotificationTap;
+    await _initLocalNotifications();
+    await registerCurrentDevice();
+    await _checkLatest(context, onUnreadChanged: onUnreadChanged);
+
+    _pollingTimer = Timer.periodic(
+      const Duration(seconds: 20),
+      (_) => _checkLatest(context, onUnreadChanged: onUnreadChanged),
+    );
+  }
+
+  void stopListening() {
+    _pollingTimer?.cancel();
+    _pollingTimer = null;
+  }
+
+  Future<void> _checkLatest(
+    BuildContext context, {
+    ValueChanged<int>? onUnreadChanged,
+  }) async {
+    try {
+      final deviceId = await getOrCreateDeviceId();
+      final res = await DioClient.instance.get(
+        '/notifications',
+        queryParameters: {'page': 1, 'per_page': 5, 'device_id': deviceId},
+      );
+
+      final data = res.data?['data'];
+      final int unread = int.tryParse('${data?['unread_count'] ?? 0}') ?? 0;
+      onUnreadChanged?.call(unread);
+
+      final List<dynamic> items = (data?['items'] is List) ? data['items'] : [];
+      if (items.isEmpty) return;
+
+      final latest = items.first;
+      final int latestId = int.tryParse('${latest['notification_id'] ?? 0}') ?? 0;
+      if (latestId <= 0) return;
+
+      final prefs = await SharedPreferences.getInstance();
+      final int lastSeenId = prefs.getInt(_prefLastNotifIdKey) ?? 0;
+
+      if (lastSeenId == 0) {
+        await prefs.setInt(_prefLastNotifIdKey, latestId);
+        return;
+      }
+
+      if (latestId > lastSeenId) {
+        await prefs.setInt(_prefLastNotifIdKey, latestId);
+
+        final String title = '${latest['title'] ?? 'Pemberitahuan Smart Kasir'}';
+        final String message = '${latest['message'] ?? ''}';
+
+        // Munculkan di Status Bar Android (tetap tampil walau app di-minimize)
+        await _showAndroidStatusBarNotif(
+          id: latestId,
+          title: title,
+          body: message,
+        );
+      }
+    } catch (_) {}
+  }
+}

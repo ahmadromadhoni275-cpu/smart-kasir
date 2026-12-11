@@ -6,10 +6,10 @@ plugins {
 
 android {
     namespace = "com.smartkasir.app.smart_kasir"
-    
+
     // --- NAIK LEVEL KE VERSI 36 ---
     compileSdk = 36
-    
+
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
