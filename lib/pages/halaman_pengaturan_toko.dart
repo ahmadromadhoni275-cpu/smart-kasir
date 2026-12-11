@@ -16,14 +16,18 @@ class HalamanPengaturanToko extends StatefulWidget {
 
 class _HalamanPengaturanTokoState extends State<HalamanPengaturanToko> {
   final _service = SettingsService();
+  late final TextEditingController _businessCtrl;
   late final TextEditingController _nameCtrl;
   late final TextEditingController _addressCtrl;
   late final TextEditingController _phoneCtrl;
   late final TextEditingController _footerCtrl;
 
+  bool get _isOwner => widget.store.role == 'OWNER';
+
   @override
   void initState() {
     super.initState();
+    _businessCtrl = TextEditingController(text: widget.store.businessName);
     _nameCtrl = TextEditingController(text: widget.store.name);
     _addressCtrl = TextEditingController(text: widget.store.address ?? '');
     _phoneCtrl = TextEditingController(text: widget.store.phone ?? '');
@@ -32,6 +36,7 @@ class _HalamanPengaturanTokoState extends State<HalamanPengaturanToko> {
 
   @override
   void dispose() {
+    _businessCtrl.dispose();
     _nameCtrl.dispose();
     _addressCtrl.dispose();
     _phoneCtrl.dispose();
@@ -41,13 +46,16 @@ class _HalamanPengaturanTokoState extends State<HalamanPengaturanToko> {
 
   Future<void> _save() async {
     if (_nameCtrl.text.trim().length < 2) return;
+    if (_isOwner && _businessCtrl.text.trim().length < 2) return;
+
     PopupNotifikasi.showLoading(context, title: 'Menyimpan Pengaturan...');
     try {
       final updated = await _service.updateStoreInfo(
-        name: _nameCtrl.text,
-        address: _addressCtrl.text,
-        phone: _phoneCtrl.text,
-        receiptFooter: _footerCtrl.text,
+        businessName: _isOwner ? _businessCtrl.text.trim() : null,
+        name: _nameCtrl.text.trim(),
+        address: _addressCtrl.text.trim(),
+        phone: _phoneCtrl.text.trim(),
+        receiptFooter: _footerCtrl.text.trim(),
       );
       if (!mounted) return;
       PopupNotifikasi.close(context);
@@ -55,7 +63,7 @@ class _HalamanPengaturanTokoState extends State<HalamanPengaturanToko> {
         context,
         type: NotificationType.success,
         title: 'Tersimpan',
-        message: 'Informasi toko & footer struk berhasil diperbarui.',
+        message: 'Informasi bisnis, cabang & footer struk berhasil diperbarui.',
         onConfirm: () {
           if (widget.onUpdated != null) {
             widget.onUpdated!(updated);
@@ -85,6 +93,16 @@ class _HalamanPengaturanTokoState extends State<HalamanPengaturanToko> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    if (_isOwner) ...[
+                      TextField(
+                        controller: _businessCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Nama Bisnis / Brand (Header Struk) *',
+                          hintText: 'Contoh: Toko Berkah Jaya',
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
                     TextField(controller: _nameCtrl, decoration: const InputDecoration(labelText: 'Nama Cabang / Toko *')),
                     const SizedBox(height: 12),
                     TextField(controller: _addressCtrl, maxLines: 2, decoration: const InputDecoration(labelText: 'Alamat Toko')),

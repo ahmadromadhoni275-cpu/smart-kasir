@@ -14,6 +14,12 @@ import 'settings_service.dart';
 class PrinterService {
   static int _lineWidth(String paperSize) => paperSize == '80' ? 48 : 32;
 
+  static String _localDateTimeNow() {
+    final dt = DateTime.now().toLocal();
+    String p(int n) => n.toString().padLeft(2, '0');
+    return '${dt.year}-${p(dt.month)}-${p(dt.day)} ${p(dt.hour)}:${p(dt.minute)}:${p(dt.second)}';
+  }
+
   static String _rp(double v) {
     final neg = v < 0;
     final s = v.abs().toStringAsFixed(0);
@@ -38,12 +44,81 @@ class PrinterService {
     return '${' ' * pad}$text';
   }
 
-  static List<int> _textToEscPos(String content) {
+  static List<int> _buildReceiptEscPosBytes(StoreModel store, TransactionDetailModel t, String paperSize) {
+    final w = _lineWidth(paperSize);
+    final line = '-' * w;
+
+    final businessName = store.businessName.trim();
+    final storeName = (t.store['name']?.toString() ?? store.name).trim();
+    final headerTitle = businessName.isNotEmpty ? businessName : storeName;
+    final showBranch = storeName.isNotEmpty &&
+        storeName.toLowerCase() != headerTitle.toLowerCase();
+    final address = (t.store['address']?.toString() ?? store.address ?? '').trim();
+    final phone = (t.store['phone']?.toString() ?? store.phone ?? '').trim();
+    final footer = (t.store['receipt_footer']?.toString() ?? store.receiptFooter ?? 'Terima kasih telah berbelanja!').trim();
+
     final bytes = <int>[];
-    bytes.addAll([0x1B, 0x40]); // ESC @ (Init printer)
-    bytes.addAll(utf8.encode(content));
+    bytes.addAll([0x1B, 0x40]); // ESC @ Init printer
+
+    // HEADER BESAR, TEBAL, RATA TENGAH
+    bytes.addAll([0x1B, 0x61, 0x01]); // Center
+    bytes.addAll([0x1B, 0x45, 0x01]); // Bold ON
+    bytes.addAll([0x1D, 0x21, 0x11]); // Double Width + Double Height
+    bytes.addAll(utf8.encode('${headerTitle.toUpperCase()}\n'));
+
+    // RESET NORMAL, TETAP RATA TENGAH UNTUK CABANG/ALAMAT/TELP
+    bytes.addAll([0x1D, 0x21, 0x00]); // Normal size
+    bytes.addAll([0x1B, 0x45, 0x00]); // Bold OFF
+    if (showBranch) bytes.addAll(utf8.encode('$storeName\n'));
+    if (address.isNotEmpty) bytes.addAll(utf8.encode('$address\n'));
+    if (phone.isNotEmpty) bytes.addAll(utf8.encode('Telp: $phone\n'));
+
+    // BODY RATA KIRI
+    bytes.addAll([0x1B, 0x61, 0x00]); // Left align
+    final body = StringBuffer();
+    body.writeln(line);
+    body.writeln(_lr('Invoice', t.invoiceNumber, w));
+    body.writeln(_lr('Tanggal', t.createdAt, w));
+    body.writeln(_lr('Kasir', t.cashierName, w));
+    if (t.tableName != null && t.tableName!.isNotEmpty) {
+      body.writeln(_lr('Meja', t.tableName!, w));
+    }
+    body.writeln(line);
+
+    for (final item in t.items) {
+      final tag = item.orderType != null ? ' [${item.orderType == 'DINE_IN' ? 'DI' : 'TA'}]' : '';
+      body.writeln('${item.productName}$tag');
+      body.writeln(_lr('${item.quantity}x ${_rp(item.price)}', _rp(item.subtotal), w));
+    }
+
+    body.writeln(line);
+    body.writeln(_lr('Subtotal', _rp(t.subtotal), w));
+    if (t.discount > 0) body.writeln(_lr('Diskon', '-${_rp(t.discount)}', w));
+    if (t.tax > 0) body.writeln(_lr('Pajak', _rp(t.tax), w));
+    bytes.addAll(utf8.encode(body.toString()));
+
+    // TOTAL TEBAL
+    bytes.addAll([0x1B, 0x45, 0x01]); // Bold ON
+    bytes.addAll(utf8.encode('${_lr('TOTAL', _rp(t.grandTotal), w)}\n'));
+    bytes.addAll([0x1B, 0x45, 0x00]); // Bold OFF
+
+    final payBuf = StringBuffer();
+    payBuf.writeln(line);
+    for (final p in t.payments) {
+      payBuf.writeln(_lr(p.paymentMethodName, _rp(p.amount), w));
+    }
+    payBuf.writeln(_lr('Dibayar', _rp(t.totalPaid), w));
+    payBuf.writeln(_lr('Kembalian', _rp(t.changeAmount), w));
+    payBuf.writeln(line);
+    bytes.addAll(utf8.encode(payBuf.toString()));
+
+    // FOOTER RATA TENGAH
+    bytes.addAll([0x1B, 0x61, 0x01]);
+    bytes.addAll(utf8.encode('$footer\n'));
+    bytes.addAll([0x1B, 0x61, 0x00]);
+
     bytes.addAll([0x0A, 0x0A, 0x0A]); // Feed 3 baris
-    bytes.addAll([0x1D, 0x56, 0x42, 0x00]); // Cut paper (jika didukung)
+    bytes.addAll([0x1D, 0x56, 0x42, 0x00]); // Cut paper
     return bytes;
   }
 
@@ -64,7 +139,7 @@ class PrinterService {
   }
 
   // =========================================================
-  // BANGUN TEKS STRUK (58mm / 80mm)
+  // BANGUN TEKS STRUK (58mm / 80mm — UNTUK SHARE TEKS)
   // =========================================================
 
   static String buildReceiptText(StoreModel store, TransactionDetailModel t, String paperSize) {
@@ -72,12 +147,17 @@ class PrinterService {
     final line = '-' * w;
     final buf = StringBuffer();
 
-    final storeName = t.store['name']?.toString() ?? store.name;
-    final address = t.store['address']?.toString() ?? store.address ?? '';
-    final phone = t.store['phone']?.toString() ?? store.phone ?? '';
-    final footer = t.store['receipt_footer']?.toString() ?? store.receiptFooter ?? 'Terima kasih telah berbelanja!';
+    final businessName = store.businessName.trim();
+    final storeName = (t.store['name']?.toString() ?? store.name).trim();
+    final headerTitle = businessName.isNotEmpty ? businessName : storeName;
+    final showBranch = storeName.isNotEmpty &&
+        storeName.toLowerCase() != headerTitle.toLowerCase();
+    final address = (t.store['address']?.toString() ?? store.address ?? '').trim();
+    final phone = (t.store['phone']?.toString() ?? store.phone ?? '').trim();
+    final footer = (t.store['receipt_footer']?.toString() ?? store.receiptFooter ?? 'Terima kasih telah berbelanja!').trim();
 
-    buf.writeln(_center(storeName.toUpperCase(), w));
+    buf.writeln(_center(headerTitle.toUpperCase(), w));
+    if (showBranch) buf.writeln(_center(storeName, w));
     if (address.isNotEmpty) buf.writeln(_center(address, w));
     if (phone.isNotEmpty) buf.writeln(_center('Telp: $phone', w));
     buf.writeln(line);
@@ -166,7 +246,7 @@ class PrinterService {
   }
 
   // =========================================================
-  // TES PRINTER (SEMUA KONEKSI)
+  // TES PRINTER (SEMUA KONEKSI — HEADER BESAR + WAKTU LOKAL)
   // =========================================================
 
   static Future<void> testPrint({
@@ -175,23 +255,48 @@ class PrinterService {
     required String target,
   }) async {
     final w = _lineWidth(paperSize);
-    final line = '=' * w;
-    final text = StringBuffer()
+    final line = '-' * w;
+    final nowLocal = _localDateTimeNow();
+
+    final bytes = <int>[];
+    bytes.addAll([0x1B, 0x40]); // Init
+    bytes.addAll([0x1B, 0x61, 0x01, 0x1B, 0x45, 0x01, 0x1D, 0x21, 0x11]); // Center + Bold + Big
+    bytes.addAll(utf8.encode('SMART KASIR\n'));
+    bytes.addAll([0x1D, 0x21, 0x00, 0x1B, 0x45, 0x00]); // Normal
+    bytes.addAll(utf8.encode('Struk Uji Coba Printer\n\n'));
+
+    bytes.addAll([0x1B, 0x61, 0x00]); // Left
+    bytes.addAll(utf8.encode('$line\n'));
+    bytes.addAll(utf8.encode('${_lr('Tipe Koneksi', connection, w)}\n'));
+    bytes.addAll(utf8.encode('${_lr('Ukuran Kertas', '$paperSize mm', w)}\n'));
+    if (target.isNotEmpty) {
+      bytes.addAll(utf8.encode('${_lr('Target', target, w)}\n'));
+    }
+    bytes.addAll(utf8.encode('$line\n\n'));
+
+    bytes.addAll([0x1B, 0x61, 0x01]); // Center
+    bytes.addAll(utf8.encode('Printer siap digunakan!\n'));
+    bytes.addAll(utf8.encode('$nowLocal\n'));
+    bytes.addAll([0x1B, 0x61, 0x00]);
+    bytes.addAll([0x0A, 0x0A, 0x0A]);
+    bytes.addAll([0x1D, 0x56, 0x42, 0x00]);
+
+    final plainFallback = StringBuffer()
       ..writeln(_center('SMART KASIR', w))
-      ..writeln(_center('TES CETAK PRINTER', w))
+      ..writeln(_center('Struk Uji Coba Printer', w))
       ..writeln(line)
-      ..writeln(_lr('Koneksi', connection, w))
-      ..writeln(_lr('Kertas', '$paperSize mm', w))
-      ..writeln(_lr('Target', target.isEmpty ? 'Sistem' : target, w))
+      ..writeln(_lr('Tipe Koneksi', connection, w))
+      ..writeln(_lr('Ukuran Kertas', '$paperSize mm', w))
       ..writeln(line)
-      ..writeln(_center('Printer siap digunakan!', w));
+      ..writeln(_center('Printer siap digunakan!', w))
+      ..writeln(_center(nowLocal, w));
 
     await _sendRawBytes(
       connection: connection,
       target: target,
-      bytes: _textToEscPos(text.toString()),
+      bytes: bytes,
       jobName: 'Tes_Printer_SmartKasir',
-      pdfFallbackBuilder: () => _buildSimpleTextPdf(text.toString(), paperSize),
+      pdfFallbackBuilder: () => _buildSimpleTextPdf(plainFallback.toString(), paperSize),
     );
   }
 
@@ -201,11 +306,10 @@ class PrinterService {
     final paperSize = cfg['paper_size']?.toString() ?? '58';
     final target = cfg['target']?.toString() ?? '';
 
-    final text = buildReceiptText(store, t, paperSize);
     await _sendRawBytes(
       connection: connection,
       target: target,
-      bytes: _textToEscPos(text),
+      bytes: _buildReceiptEscPosBytes(store, t, paperSize),
       jobName: 'Struk_${t.invoiceNumber}',
       pdfFallbackBuilder: () => buildTransactionPdf(store, t, paperSize),
     );
@@ -229,8 +333,51 @@ class PrinterService {
   }
 
   static Future<Uint8List> buildTransactionPdf(StoreModel store, TransactionDetailModel t, String paperSize) async {
-    final text = buildReceiptText(store, t, paperSize);
-    return _buildSimpleTextPdf(text, paperSize);
+    final businessName = store.businessName.trim();
+    final storeName = (t.store['name']?.toString() ?? store.name).trim();
+    final headerTitle = businessName.isNotEmpty ? businessName : storeName;
+    final showBranch = storeName.isNotEmpty &&
+        storeName.toLowerCase() != headerTitle.toLowerCase();
+    final address = (t.store['address']?.toString() ?? store.address ?? '').trim();
+    final phone = (t.store['phone']?.toString() ?? store.phone ?? '').trim();
+
+    final bodyLines = buildReceiptText(store, t, paperSize).split('\n');
+    // Hapus baris header teks biasa karena kita cetak ulang dengan ukuran besar & tebal di PDF
+    int skip = 1;
+    if (showBranch) skip++;
+    if (address.isNotEmpty) skip++;
+    if (phone.isNotEmpty) skip++;
+    final bodyOnly = bodyLines.length > skip ? bodyLines.sublist(skip).join('\n') : bodyLines.join('\n');
+
+    final doc = pw.Document();
+    final pageFormat = paperSize == '80' ? PdfPageFormat.roll80 : PdfPageFormat.roll57;
+    doc.addPage(
+      pw.Page(
+        pageFormat: pageFormat,
+        margin: const pw.EdgeInsets.all(8),
+        build: (_) => pw.Column(
+          crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+          children: [
+            pw.Center(
+              child: pw.Text(
+                headerTitle.toUpperCase(),
+                textAlign: pw.TextAlign.center,
+                style: pw.TextStyle(font: pw.Font.courierBold(), fontSize: 13),
+              ),
+            ),
+            if (showBranch)
+              pw.Center(child: pw.Text(storeName, style: pw.TextStyle(font: pw.Font.courier(), fontSize: 8.5))),
+            if (address.isNotEmpty)
+              pw.Center(child: pw.Text(address, style: pw.TextStyle(font: pw.Font.courier(), fontSize: 8))),
+            if (phone.isNotEmpty)
+              pw.Center(child: pw.Text('Telp: $phone', style: pw.TextStyle(font: pw.Font.courier(), fontSize: 8))),
+            pw.SizedBox(height: 2),
+            pw.Text(bodyOnly, style: pw.TextStyle(font: pw.Font.courier(), fontSize: 8.5)),
+          ],
+        ),
+      ),
+    );
+    return doc.save();
   }
 
   static Future<void> printPdfReceipt(StoreModel store, TransactionDetailModel t) async {

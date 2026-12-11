@@ -7,6 +7,7 @@ class SettingsService {
   final _dio = DioClient.instance;
 
   Future<StoreModel> updateStoreInfo({
+    String? businessName,
     required String name,
     String? address,
     String? phone,
@@ -14,6 +15,8 @@ class SettingsService {
   }) async {
     try {
       final res = await _dio.put('/stores/current', data: {
+        if (businessName != null && businessName.trim().isNotEmpty)
+          'business_name': businessName.trim(),
         'name': name.trim(),
         'address': address?.trim() ?? '',
         'phone': phone?.trim() ?? '',
