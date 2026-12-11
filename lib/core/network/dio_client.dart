@@ -1,5 +1,6 @@
 import 'package:dio/dio.dart';
 import '../storage/session_storage.dart';
+import '../services/device_notification_service.dart';
 
 class ApiException implements Exception {
   final String message;
@@ -48,6 +49,12 @@ class DioClient {
           if (activeStore != null) {
             options.headers['X-Store-Id'] = activeStore.storeId.toString();
           }
+          try {
+            final deviceId = await DeviceNotificationService.instance.getOrCreateDeviceId();
+            if (deviceId.isNotEmpty) {
+              options.headers['X-Device-Id'] = deviceId;
+            }
+          } catch (_) {}
           handler.next(options);
         },
         onError: (err, handler) {

@@ -12,8 +12,8 @@ class DeviceNotificationService {
 
   static const String _prefDeviceIdKey = 'smartkasir_device_id';
   static const String _prefLastNotifIdKey = 'smartkasir_last_notif_id';
-  static const String _channelId = 'smartkasir_broadcast_channel';
-  static const String _channelName = 'Notifikasi Smart Kasir';
+  static const String _channelId = 'smartkasir_alerts_high_v2';
+  static const String _channelName = 'Pemberitahuan Penting Smart Kasir';
 
   final FlutterLocalNotificationsPlugin _localNotif = FlutterLocalNotificationsPlugin();
   bool _initialized = false;
@@ -42,10 +42,11 @@ class DeviceNotificationService {
         const AndroidNotificationChannel(
           _channelId,
           _channelName,
-          description: 'Pemberitahuan sistem, promo, dan pesan perangkat Smart Kasir',
+          description: 'Notifikasi broadcast, promo, dan pesan perangkat Smart Kasir',
           importance: Importance.max,
           playSound: true,
           enableVibration: true,
+          showBadge: true,
         ),
       );
     }
@@ -103,17 +104,20 @@ class DeviceNotificationService {
     required String body,
   }) async {
     await _initLocalNotifications();
-    const androidDetails = AndroidNotificationDetails(
+    final androidDetails = AndroidNotificationDetails(
       _channelId,
       _channelName,
-      channelDescription: 'Pemberitahuan sistem, promo, dan pesan perangkat Smart Kasir',
+      channelDescription: 'Notifikasi broadcast, promo, dan pesan perangkat Smart Kasir',
       importance: Importance.max,
-      priority: Priority.high,
+      priority: Priority.max,
+      visibility: NotificationVisibility.public,
+      category: AndroidNotificationCategory.message,
+      ticker: title,
       playSound: true,
       enableVibration: true,
-      styleInformation: BigTextStyleInformation(''),
+      styleInformation: BigTextStyleInformation(body, contentTitle: title),
     );
-    const details = NotificationDetails(android: androidDetails);
+    final details = NotificationDetails(android: androidDetails);
     await _localNotif.show(id, title, body, details);
   }
 
@@ -129,7 +133,7 @@ class DeviceNotificationService {
     await _checkLatest(context, onUnreadChanged: onUnreadChanged);
 
     _pollingTimer = Timer.periodic(
-      const Duration(seconds: 20),
+      const Duration(seconds: 15),
       (_) => _checkLatest(context, onUnreadChanged: onUnreadChanged),
     );
   }
@@ -159,23 +163,22 @@ class DeviceNotificationService {
 
       final latest = items.first;
       final int latestId = int.tryParse('${latest['notification_id'] ?? 0}') ?? 0;
+      final int isRead = int.tryParse('${latest['is_read'] ?? 0}') ?? 0;
       if (latestId <= 0) return;
 
       final prefs = await SharedPreferences.getInstance();
       final int lastSeenId = prefs.getInt(_prefLastNotifIdKey) ?? 0;
 
-      if (lastSeenId == 0) {
-        await prefs.setInt(_prefLastNotifIdKey, latestId);
-        return;
-      }
-
+      // Tampilkan jika ID baru masuk, ATAU pertama kali jalan dan statusnya masih belum dibaca
+      final bool shouldShow = latestId > lastSeenId && (lastSeenId > 0 || isRead == 0);
       if (latestId > lastSeenId) {
         await prefs.setInt(_prefLastNotifIdKey, latestId);
+      }
 
+      if (shouldShow) {
         final String title = '${latest['title'] ?? 'Pemberitahuan Smart Kasir'}';
         final String message = '${latest['message'] ?? ''}';
 
-        // Munculkan di Status Bar Android (tetap tampil walau app di-minimize)
         await _showAndroidStatusBarNotif(
           id: latestId,
           title: title,
