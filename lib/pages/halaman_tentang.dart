@@ -28,13 +28,21 @@ class _HalamanTentangState extends State<HalamanTentang> {
       final res = await DioClient.instance.get('/app/info');
       if (mounted) {
         setState(() {
-          _info = res.data['data'];
+          _info = res.data?['data'];
           _loading = false;
         });
       }
     } catch (_) {
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  String _normalizeWa(String raw) {
+    final digits = raw.replaceAll(RegExp(r'[^0-9]'), '');
+    if (digits.startsWith('0')) {
+      return '62${digits.substring(1)}';
+    }
+    return digits;
   }
 
   Future<void> _openUrl(String url) async {
@@ -58,8 +66,8 @@ class _HalamanTentangState extends State<HalamanTentang> {
     final version = _info?['app_version']?.toString() ?? '1.0.0';
     final webUrl = _info?['website_url']?.toString() ?? 'https://smartkasir.shop';
     final catalogUrl = _info?['catalog_url']?.toString() ?? 'https://smartkasir.shop/#katalog';
-    final supportEmail = _info?['support_email']?.toString() ?? 'support@smartkasir.shop';
-    final supportWa = (_info?['support_wa']?.toString() ?? '6281234567890').replaceAll(RegExp(r'[^0-9]'), '');
+    final supportEmail = (_info?['support_email']?.toString() ?? '').trim();
+    final supportWa = _normalizeWa((_info?['support_wa']?.toString() ?? '').trim());
     final faqs = (_info?['faqs'] as List<dynamic>?) ?? [];
 
     return Scaffold(
@@ -114,31 +122,43 @@ class _HalamanTentangState extends State<HalamanTentang> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text('Kontak Dukungan',
-                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: AppColors.textPrimary)),
+                        const Text(
+                          'Kontak Dukungan',
+                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: AppColors.textPrimary),
+                        ),
                         const SizedBox(height: 8),
-                        ListTile(
-                          contentPadding: EdgeInsets.zero,
-                          leading: const CircleAvatar(
-                            backgroundColor: AppColors.successBackground,
-                            child: Icon(Icons.chat_rounded, color: AppColors.primaryEmerald),
+                        if (supportWa.isNotEmpty)
+                          ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            leading: const CircleAvatar(
+                              backgroundColor: AppColors.successBackground,
+                              child: Icon(Icons.chat_rounded, color: AppColors.primaryEmerald),
+                            ),
+                            title: const Text('WhatsApp Dukungan', style: TextStyle(fontWeight: FontWeight.w800)),
+                            subtitle: Text('+$supportWa'),
+                            trailing: const Icon(Icons.open_in_new_rounded, size: 18),
+                            onTap: () => _openUrl('https://wa.me/$supportWa?text=Halo%20Tim%20Smart%20Kasir,%20saya%20butuh%20bantuan.'),
                           ),
-                          title: const Text('WhatsApp Dukungan', style: TextStyle(fontWeight: FontWeight.w800)),
-                          subtitle: Text('+$supportWa'),
-                          trailing: const Icon(Icons.open_in_new_rounded, size: 18),
-                          onTap: () => _openUrl('https://wa.me/$supportWa?text=Halo%20Tim%20Smart%20Kasir,%20saya%20butuh%20bantuan.'),
-                        ),
-                        ListTile(
-                          contentPadding: EdgeInsets.zero,
-                          leading: const CircleAvatar(
-                            backgroundColor: AppColors.lightGray,
-                            child: Icon(Icons.email_rounded, color: AppColors.smartBlue),
+                        if (supportEmail.isNotEmpty)
+                          ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            leading: const CircleAvatar(
+                              backgroundColor: AppColors.lightGray,
+                              child: Icon(Icons.email_rounded, color: AppColors.smartBlue),
+                            ),
+                            title: const Text('Email Dukungan', style: TextStyle(fontWeight: FontWeight.w800)),
+                            subtitle: Text(supportEmail),
+                            trailing: const Icon(Icons.open_in_new_rounded, size: 18),
+                            onTap: () => _openUrl('mailto:$supportEmail?subject=Bantuan%20Smart%20Kasir'),
                           ),
-                          title: const Text('Email Dukungan', style: TextStyle(fontWeight: FontWeight.w800)),
-                          subtitle: Text(supportEmail),
-                          trailing: const Icon(Icons.open_in_new_rounded, size: 18),
-                          onTap: () => _openUrl('mailto:$supportEmail?subject=Bantuan%20Smart%20Kasir'),
-                        ),
+                        if (supportWa.isEmpty && supportEmail.isEmpty)
+                          const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 8),
+                            child: Text(
+                              'Kontak dukungan belum diatur oleh admin.',
+                              style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                            ),
+                          ),
                       ],
                     ),
                   ),
@@ -147,8 +167,10 @@ class _HalamanTentangState extends State<HalamanTentang> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text('Pertanyaan Umum (FAQ)',
-                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: AppColors.textPrimary)),
+                        const Text(
+                          'Pertanyaan Umum (FAQ)',
+                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: AppColors.textPrimary),
+                        ),
                         const SizedBox(height: 8),
                         if (faqs.isEmpty) ...[
                           _faqTile(
