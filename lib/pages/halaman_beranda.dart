@@ -89,7 +89,7 @@ class _HalamanBerandaState extends State<HalamanBeranda> {
         if (_isOwner) const _NavMenu('fitur', 'Fitur Cabang', Icons.tune_rounded),
         if (_isOwner) const _NavMenu('langganan', 'Langganan', Icons.workspace_premium_rounded),
         if (_isOwner) const _NavMenu('referral', 'Referral & Hadiah', Icons.card_giftcard_rounded),
-        const _NavMenu('notifikasi', 'Notifikasi', Icons.notifications_rounded),
+        const _NavMenu('notifikasi', 'Pesan', Icons.notifications_rounded),
         const _NavMenu('printer', 'Printer', Icons.print_rounded),
         const _NavMenu('profil', 'Profil Saya', Icons.person_rounded),
         const _NavMenu('tentang', 'Tentang & Bantuan', Icons.info_outline_rounded),
