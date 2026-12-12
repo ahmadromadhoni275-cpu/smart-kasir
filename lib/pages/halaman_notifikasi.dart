@@ -100,7 +100,7 @@ class _HalamanNotifikasiState extends State<HalamanNotifikasi> {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 const Text(
-                  'Notifikasi',
+                  'Pesan',
                   style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: AppColors.textPrimary),
                 ),
                 TextButton.icon(
