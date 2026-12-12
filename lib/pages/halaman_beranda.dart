@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../core/services/auth_service.dart';
 import '../core/services/device_notification_service.dart';
+import '../core/services/notification_service.dart';
 import '../core/services/report_service.dart';
 import '../core/services/shift_service.dart';
 import '../core/theme/tema.dart';
@@ -244,7 +245,12 @@ class _HalamanBerandaState extends State<HalamanBeranda> {
       case 'langganan':
         return HalamanLangganan(key: ValueKey('sub_${_store.storeId}'), store: _store);
       case 'notifikasi':
-        return const HalamanNotifikasi();
+        return HalamanNotifikasi(
+          onReadChanged: () async {
+            final c = await NotificationService().getUnreadCount();
+            if (mounted) setState(() => _unreadNotifCount = c);
+          },
+        );
       case 'tentang':
         return const HalamanTentang();
       case 'referral':

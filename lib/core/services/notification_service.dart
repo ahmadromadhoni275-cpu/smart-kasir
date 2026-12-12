@@ -1,13 +1,16 @@
 import '../network/dio_client.dart';
+import 'device_notification_service.dart';
 
 class NotificationService {
   final _dio = DioClient.instance;
 
   Future<dynamic> getNotifications({int page = 1, int perPage = 20}) async {
     try {
+      final deviceId = await DeviceNotificationService.instance.getOrCreateDeviceId();
       final res = await _dio.get('/notifications', queryParameters: {
         'page': page,
         'per_page': perPage,
+        'device_id': deviceId,
       });
       return res.data;
     } catch (e) {
@@ -17,8 +20,11 @@ class NotificationService {
 
   Future<int> getUnreadCount() async {
     try {
-      final res = await _dio.get('/notifications/unread-count');
-      return (res.data['data']?['unread_count'] as num?)?.toInt() ?? 0;
+      final deviceId = await DeviceNotificationService.instance.getOrCreateDeviceId();
+      final res = await _dio.get('/notifications/unread-count', queryParameters: {
+        'device_id': deviceId,
+      });
+      return int.tryParse('${res.data?['data']?['unread_count'] ?? 0}') ?? 0;
     } catch (_) {
       return 0;
     }

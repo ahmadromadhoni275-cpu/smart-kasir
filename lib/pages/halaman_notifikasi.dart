@@ -25,6 +25,10 @@ class _HalamanNotifikasiState extends State<HalamanNotifikasi> {
     _load();
   }
 
+  bool _isRead(dynamic val) {
+    return val == true || val == 1 || val?.toString() == '1';
+  }
+
   Future<void> _load() async {
     setState(() {
       _loading = true;
@@ -32,10 +36,10 @@ class _HalamanNotifikasiState extends State<HalamanNotifikasi> {
     });
     try {
       final res = await _service.getNotifications(page: 1, perPage: 40);
-      final data = res['data'] ?? {};
+      final data = res?['data'] ?? {};
       if (!mounted) return;
       setState(() {
-        _items = (data['items'] as List<dynamic>?) ?? [];
+        _items = (data['items'] is List) ? List<dynamic>.from(data['items'] as List) : [];
         _loading = false;
       });
       widget.onReadChanged?.call();
@@ -66,11 +70,11 @@ class _HalamanNotifikasiState extends State<HalamanNotifikasi> {
   }
 
   Future<void> _openDetail(dynamic item) async {
-    final id = (item['notification_id'] as num).toInt();
-    if (item['is_read'] != true) {
+    final id = int.tryParse('${item['notification_id'] ?? 0}') ?? 0;
+    if (id > 0 && !_isRead(item['is_read'])) {
       await _service.markRead(id);
       if (mounted) {
-        setState(() => item['is_read'] = true);
+        setState(() => item['is_read'] = 1);
         widget.onReadChanged?.call();
       }
     }
@@ -95,7 +99,10 @@ class _HalamanNotifikasiState extends State<HalamanNotifikasi> {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Text('Notifikasi', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: AppColors.textPrimary)),
+                const Text(
+                  'Notifikasi',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: AppColors.textPrimary),
+                ),
                 TextButton.icon(
                   onPressed: _items.isEmpty ? null : _markAll,
                   icon: const Icon(Icons.done_all_rounded, size: 18),
@@ -119,7 +126,7 @@ class _HalamanNotifikasiState extends State<HalamanNotifikasi> {
                               separatorBuilder: (_, __) => const SizedBox(height: 10),
                               itemBuilder: (_, i) {
                                 final n = _items[i];
-                                final unread = n['is_read'] != true;
+                                final unread = !_isRead(n['is_read']);
                                 return GlassCard(
                                   padding: const EdgeInsets.all(14),
                                   borderRadius: 16,
@@ -166,7 +173,7 @@ class _HalamanNotifikasiState extends State<HalamanNotifikasi> {
                                             ),
                                             const SizedBox(height: 4),
                                             Text(
-                                              '${n['type']} • ${n['created_at']}',
+                                              '${n['type'] ?? 'SYSTEM'} • ${n['created_at'] ?? ''}',
                                               style: const TextStyle(fontSize: 10, color: AppColors.textSecondary),
                                             ),
                                           ],
