@@ -123,8 +123,18 @@ class _HalamanReferralState extends State<HalamanReferral> {
             ),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Batal'),
+            ),
             ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                minimumSize: const Size(0, 40),
+                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                backgroundColor: AppColors.smartBlue,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
               onPressed: () {
                 if (nameCtrl.text.trim().isEmpty ||
                     phoneCtrl.text.trim().isEmpty ||
@@ -475,6 +485,14 @@ class _HalamanReferralState extends State<HalamanReferral> {
                                 const SizedBox(width: 8),
                                 if (canClaim)
                                   ElevatedButton(
+                                    style: ElevatedButton.styleFrom(
+                                      minimumSize: const Size(0, 36),
+                                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                                      backgroundColor: AppColors.smartBlue,
+                                      foregroundColor: Colors.white,
+                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                    ),
                                     onPressed: () => _claimReward(rw),
                                     child: const Text('Klaim', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
                                   )
