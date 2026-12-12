@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../network/dio_client.dart';
@@ -10,6 +11,7 @@ class DeviceNotificationService {
   static final DeviceNotificationService instance = DeviceNotificationService._();
   DeviceNotificationService._();
 
+  static const MethodChannel _deviceChannel = MethodChannel('com.smartkasir.app/device_info');
   static const String _prefDeviceIdKey = 'smartkasir_device_id';
   static const String _prefLastNotifIdKey = 'smartkasir_last_notif_id';
   static const String _channelId = 'smartkasir_alerts_high_v2';
@@ -19,7 +21,25 @@ class DeviceNotificationService {
   bool _initialized = false;
   Timer? _pollingTimer;
   String? _cachedDeviceId;
+  String? _cachedDeviceName;
   VoidCallback? _onTapCallback;
+
+  Future<void> _loadNativeDeviceInfo() async {
+    if (!Platform.isAndroid) return;
+    try {
+      final res = await _deviceChannel.invokeMethod('getDeviceInfo');
+      if (res is Map) {
+        final rawId = (res['androidId'] ?? '').toString().trim();
+        final rawName = (res['deviceName'] ?? '').toString().trim();
+        if (rawId.isNotEmpty) {
+          _cachedDeviceId = 'SK-ANDROID-${rawId.toUpperCase()}';
+        }
+        if (rawName.isNotEmpty) {
+          _cachedDeviceName = rawName;
+        }
+      }
+    } catch (_) {}
+  }
 
   Future<void> _initLocalNotifications() async {
     if (_initialized) return;
@@ -58,7 +78,16 @@ class DeviceNotificationService {
     if (_cachedDeviceId != null && _cachedDeviceId!.isNotEmpty) {
       return _cachedDeviceId!;
     }
+
+    await _loadNativeDeviceInfo();
     final prefs = await SharedPreferences.getInstance();
+
+    if (_cachedDeviceId != null && _cachedDeviceId!.isNotEmpty) {
+      await prefs.setString(_prefDeviceIdKey, _cachedDeviceId!);
+      return _cachedDeviceId!;
+    }
+
+    // Fallback jika bukan Android atau ANDROID_ID gagal dibaca
     var id = prefs.getString(_prefDeviceIdKey);
     if (id == null || id.isEmpty) {
       final rand = Random.secure();
@@ -75,6 +104,9 @@ class DeviceNotificationService {
   }
 
   String getDeviceName() {
+    if (_cachedDeviceName != null && _cachedDeviceName!.isNotEmpty) {
+      return _cachedDeviceName!;
+    }
     try {
       final host = Platform.localHostname;
       final os = Platform.operatingSystem;
@@ -84,14 +116,22 @@ class DeviceNotificationService {
     }
   }
 
+  Future<String> getDeviceNameAsync() async {
+    if (_cachedDeviceName == null || _cachedDeviceName!.isEmpty) {
+      await _loadNativeDeviceInfo();
+    }
+    return getDeviceName();
+  }
+
   Future<void> registerCurrentDevice({String? fcmToken}) async {
     try {
       final deviceId = await getOrCreateDeviceId();
+      final deviceName = await getDeviceNameAsync();
       await DioClient.instance.post(
         '/devices/register',
         data: {
           'device_id': deviceId,
-          'device_name': getDeviceName(),
+          'device_name': deviceName,
           if (fcmToken != null && fcmToken.isNotEmpty) 'fcm_token': fcmToken,
         },
       );
