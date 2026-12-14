@@ -5,6 +5,7 @@ import '../core/services/device_notification_service.dart';
 import '../core/services/notification_service.dart';
 import '../core/services/report_service.dart';
 import '../core/services/shift_service.dart';
+import '../core/services/app_update_service.dart';
 import '../core/theme/tema.dart';
 import '../models/auth_models.dart';
 import '../widgets/glass_card.dart';
@@ -108,6 +109,7 @@ class _HalamanBerandaState extends State<HalamanBeranda> {
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      AppUpdateService.checkForUpdate(context);
       DeviceNotificationService.instance.startListening(
         context,
         onUnreadChanged: (count) {
