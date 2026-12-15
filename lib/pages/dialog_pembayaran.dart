@@ -39,18 +39,47 @@ class _DialogPembayaranState extends State<DialogPembayaran> {
     super.dispose();
   }
 
+  double get _draftAmount => double.tryParse(_amountCtrl.text.trim()) ?? 0;
   double get _totalAdded => _entries.fold(0.0, (s, e) => s + e.amount);
-  double get _nonCashTotal =>
+  double get _nonCashAdded =>
       _entries.where((e) => e.method != 'CASH').fold(0.0, (s, e) => s + e.amount);
-  double get _remaining => (widget.grandTotal - _totalAdded).clamp(0.0, double.infinity);
-  double get _change => (_totalAdded - widget.grandTotal).clamp(0.0, double.infinity);
+
+  /// Total pembayaran efektif (gabungan rincian + nominal yang sedang diketik)
+  double get _effectivePaid => _totalAdded + (_draftAmount > 0 ? _draftAmount : 0);
+  double get _effectiveNonCash =>
+      _nonCashAdded + (_selectedNonCash != null && _draftAmount > 0 ? _draftAmount : 0);
+
+  bool get _nonCashExceedsTotal => _effectiveNonCash > widget.grandTotal;
+  double get _remaining => (widget.grandTotal - _effectivePaid).clamp(0.0, double.infinity);
+  double get _change => (_effectivePaid - widget.grandTotal).clamp(0.0, double.infinity);
+
+  PaymentEntry _buildCurrentEntry(double amount) {
+    if (_selectedNonCash == null) {
+      return PaymentEntry(
+        method: 'CASH',
+        label: 'Tunai (CASH)',
+        amount: amount,
+        confirmed: true,
+      );
+    }
+    final pm = _selectedNonCash!;
+    return PaymentEntry(
+      method: pm.method,
+      paymentMethodId: pm.paymentMethodId,
+      label: '${pm.name} (${pm.method})',
+      amount: amount,
+      referenceNumber: _refCtrl.text.trim().isEmpty ? null : _refCtrl.text.trim(),
+      qrisImageUrl: pm.qrisImageUrl,
+      accountInfo: pm.accountNumber != null ? '${pm.accountNumber} a.n ${pm.accountName ?? '-'}' : null,
+      confirmed: false,
+    );
+  }
 
   void _addPaymentLine() {
-    final amount = double.tryParse(_amountCtrl.text.trim()) ?? 0;
+    final amount = _draftAmount;
     if (amount <= 0) return;
 
-    final isCash = _selectedNonCash == null;
-    if (!isCash && (_nonCashTotal + amount) > widget.grandTotal) {
+    if (_selectedNonCash != null && (_nonCashAdded + amount) > widget.grandTotal) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Total non-tunai tidak boleh melebihi tagihan (kembalian hanya dari tunai).'),
@@ -60,33 +89,16 @@ class _DialogPembayaranState extends State<DialogPembayaran> {
     }
 
     setState(() {
-      if (isCash) {
-        _entries.add(PaymentEntry(
-          method: 'CASH',
-          label: 'Tunai (CASH)',
-          amount: amount,
-          confirmed: true,
-        ));
-      } else {
-        final pm = _selectedNonCash!;
-        _entries.add(PaymentEntry(
-          method: pm.method,
-          paymentMethodId: pm.paymentMethodId,
-          label: '${pm.name} (${pm.method})',
-          amount: amount,
-          referenceNumber: _refCtrl.text.trim().isEmpty ? null : _refCtrl.text.trim(),
-          qrisImageUrl: pm.qrisImageUrl,
-          accountInfo: pm.accountNumber != null ? '${pm.accountNumber} a.n ${pm.accountName ?? '-'}' : null,
-          confirmed: false,
-        ));
-      }
+      _entries.add(_buildCurrentEntry(amount));
       _refCtrl.clear();
-      _amountCtrl.text = _remaining > 0 ? _remaining.toStringAsFixed(0) : '';
+      final sisa = (widget.grandTotal - _totalAdded).clamp(0.0, double.infinity);
+      _amountCtrl.text = sisa > 0 ? sisa.toStringAsFixed(0) : '';
     });
   }
 
   void _quickPayCash(double cashAmount) {
     setState(() {
+      _selectedNonCash = null;
       _entries
         ..clear()
         ..add(PaymentEntry(
@@ -95,8 +107,30 @@ class _DialogPembayaranState extends State<DialogPembayaran> {
           amount: cashAmount,
           confirmed: true,
         ));
+      _refCtrl.clear();
       _amountCtrl.clear();
     });
+  }
+
+  void _submitPayment() {
+    if (_nonCashExceedsTotal) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Total non-tunai tidak boleh melebihi tagihan.'),
+        ),
+      );
+      return;
+    }
+
+    final result = List<PaymentEntry>.from(_entries);
+    if (_draftAmount > 0) {
+      result.add(_buildCurrentEntry(_draftAmount));
+    }
+
+    final total = result.fold(0.0, (s, e) => s + e.amount);
+    if (result.isEmpty || total < widget.grandTotal) return;
+
+    Navigator.of(context).pop(result);
   }
 
   String _rp(double v) {
@@ -113,7 +147,7 @@ class _DialogPembayaranState extends State<DialogPembayaran> {
   @override
   Widget build(BuildContext context) {
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
-    final canProceed = _entries.isNotEmpty && _totalAdded >= widget.grandTotal;
+    final canProceed = !_nonCashExceedsTotal && _effectivePaid >= widget.grandTotal && _effectivePaid > 0;
 
     return Padding(
       padding: EdgeInsets.only(bottom: bottomInset),
@@ -173,7 +207,10 @@ class _DialogPembayaranState extends State<DialogPembayaran> {
                 onChanged: (v) {
                   setState(() {
                     _selectedNonCash = v;
-                    if (_remaining > 0) _amountCtrl.text = _remaining.toStringAsFixed(0);
+                    final sisa = (widget.grandTotal - _totalAdded).clamp(0.0, double.infinity);
+                    if (sisa > 0 && (_amountCtrl.text.trim().isEmpty || _entries.isEmpty)) {
+                      _amountCtrl.text = sisa.toStringAsFixed(0);
+                    }
                   });
                 },
               ),
@@ -184,6 +221,7 @@ class _DialogPembayaranState extends State<DialogPembayaran> {
                     child: TextField(
                       controller: _amountCtrl,
                       keyboardType: TextInputType.number,
+                      onChanged: (_) => setState(() {}),
                       decoration: const InputDecoration(labelText: 'Nominal (Rp)'),
                     ),
                   ),
@@ -195,6 +233,14 @@ class _DialogPembayaranState extends State<DialogPembayaran> {
                   ),
                 ],
               ),
+              if (_nonCashExceedsTotal)
+                const Padding(
+                  padding: EdgeInsets.only(top: 6),
+                  child: Text(
+                    'Total pembayaran non-tunai tidak boleh melebihi total tagihan.',
+                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AppColors.error),
+                  ),
+                ),
               if (_selectedNonCash != null) ...[
                 const SizedBox(height: 8),
                 TextField(
@@ -222,7 +268,8 @@ class _DialogPembayaranState extends State<DialogPembayaran> {
                           onPressed: () {
                             setState(() {
                               _entries.removeAt(i);
-                              _amountCtrl.text = _remaining.toStringAsFixed(0);
+                              final sisa = (widget.grandTotal - _totalAdded).clamp(0.0, double.infinity);
+                              _amountCtrl.text = sisa > 0 ? sisa.toStringAsFixed(0) : '';
                             });
                           },
                         ),
@@ -251,7 +298,7 @@ class _DialogPembayaranState extends State<DialogPembayaran> {
               GradientButton(
                 label: 'Lanjutkan Pembayaran',
                 icon: Icons.arrow_forward_rounded,
-                onPressed: canProceed ? () => Navigator.of(context).pop(_entries) : null,
+                onPressed: canProceed ? _submitPayment : null,
               ),
             ],
           ),
