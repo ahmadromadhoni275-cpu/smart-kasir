@@ -67,7 +67,6 @@ class PrinterService {
           if (word.length <= maxWidth) {
             current = word;
           } else {
-            // Jika 1 kata melebihi lebar kertas, potong rapi per maxWidth
             for (int i = 0; i < word.length; i += maxWidth) {
               final end = (i + maxWidth > word.length) ? word.length : i + maxWidth;
               final chunk = word.substring(i, end);
@@ -128,11 +127,9 @@ class PrinterService {
     bytes.addAll([0x1B, 0x61, 0x01]); // Center
     bytes.addAll([0x1B, 0x45, 0x01]); // Bold ON
     if (headerTitle.length <= doubleWidthMax) {
-      // Pendek: Double Width + Double Height (besar maksimal, 1 baris)
       bytes.addAll([0x1D, 0x21, 0x11]);
       bytes.addAll(utf8.encode('$headerTitle\n'));
     } else {
-      // Panjang: Double Height + Bold (lebar normal, muat 32/48 kolom, wrap per kata)
       bytes.addAll([0x1D, 0x21, 0x01]);
       for (final hLine in _wrapWords(headerTitle, w)) {
         bytes.addAll(utf8.encode('$hLine\n'));
@@ -165,6 +162,9 @@ class PrinterService {
     body.writeln(_lr('Invoice', t.invoiceNumber, w));
     body.writeln(_lr('Tanggal', t.createdAt, w));
     body.writeln(_lr('Kasir', t.cashierName, w));
+    if (t.customerName != null && t.customerName!.trim().isNotEmpty) {
+      body.writeln(_lr('Pelanggan', t.customerName!.trim(), w));
+    }
     if (t.tableName != null && t.tableName!.isNotEmpty) {
       body.writeln(_lr('Meja', t.tableName!, w));
     }
@@ -189,15 +189,34 @@ class PrinterService {
     bytes.addAll(utf8.encode('${_lr('TOTAL', _rp(t.grandTotal), w)}\n'));
     bytes.addAll([0x1B, 0x45, 0x00]); // Bold OFF
 
+    if (t.debtSettlementAmount > 0) {
+      bytes.addAll(utf8.encode('${_lr('Bayar Bon Lama', _rp(t.debtSettlementAmount), w)}\n'));
+      bytes.addAll([0x1B, 0x45, 0x01]);
+      bytes.addAll(utf8.encode('${_lr('TOTAL TAGIHAN', _rp(t.grandTotal + t.debtSettlementAmount), w)}\n'));
+      bytes.addAll([0x1B, 0x45, 0x00]);
+    }
+
     final payBuf = StringBuffer();
     payBuf.writeln(line);
-    for (final p in t.payments) {
-      payBuf.writeln(_lr(p.paymentMethodName, _rp(p.amount), w));
+    if (t.payments.isEmpty && t.debtAmount > 0) {
+      payBuf.writeln(_lr('Metode', 'KASBON', w));
+    } else {
+      for (final p in t.payments) {
+        payBuf.writeln(_lr(p.paymentMethodName, _rp(p.amount), w));
+      }
     }
     payBuf.writeln(_lr('Dibayar', _rp(t.totalPaid), w));
-    payBuf.writeln(_lr('Kembalian', _rp(t.changeAmount), w));
-    payBuf.writeln(line);
     bytes.addAll(utf8.encode(payBuf.toString()));
+
+    if (t.debtAmount > 0) {
+      bytes.addAll([0x1B, 0x45, 0x01]); // Bold ON
+      bytes.addAll(utf8.encode('${_lr('KASBON', _rp(t.debtAmount), w)}\n'));
+      bytes.addAll([0x1B, 0x45, 0x00]); // Bold OFF
+    } else {
+      bytes.addAll(utf8.encode('${_lr('Kembalian', _rp(t.changeAmount), w)}\n'));
+    }
+
+    bytes.addAll(utf8.encode('$line\n'));
 
     // FOOTER RATA TENGAH + WORD-WRAP PER KATA
     bytes.addAll([0x1B, 0x61, 0x01]);
@@ -228,7 +247,7 @@ class PrinterService {
   }
 
   // =========================================================
-  // BANGUN TEKS STRUK (58mm / 80mm — UNTUK SHARE TEKS)
+  // BANGUN TEKS STRUK (58mm / 80mm — UNTUK SHARE TEKS & PDF)
   // =========================================================
 
   static String buildReceiptText(StoreModel store, TransactionDetailModel t, String paperSize) {
@@ -267,6 +286,9 @@ class PrinterService {
     buf.writeln(_lr('Invoice', t.invoiceNumber, w));
     buf.writeln(_lr('Tanggal', t.createdAt, w));
     buf.writeln(_lr('Kasir', t.cashierName, w));
+    if (t.customerName != null && t.customerName!.trim().isNotEmpty) {
+      buf.writeln(_lr('Pelanggan', t.customerName!.trim(), w));
+    }
     if (t.tableName != null && t.tableName!.isNotEmpty) {
       buf.writeln(_lr('Meja', t.tableName!, w));
     }
@@ -285,13 +307,25 @@ class PrinterService {
     if (t.discount > 0) buf.writeln(_lr('Diskon', '-${_rp(t.discount)}', w));
     if (t.tax > 0) buf.writeln(_lr('Pajak', _rp(t.tax), w));
     buf.writeln(_lr('TOTAL', _rp(t.grandTotal), w));
+    if (t.debtSettlementAmount > 0) {
+      buf.writeln(_lr('Bayar Bon Lama', _rp(t.debtSettlementAmount), w));
+      buf.writeln(_lr('TOTAL TAGIHAN', _rp(t.grandTotal + t.debtSettlementAmount), w));
+    }
     buf.writeln(line);
 
-    for (final p in t.payments) {
-      buf.writeln(_lr(p.paymentMethodName, _rp(p.amount), w));
+    if (t.payments.isEmpty && t.debtAmount > 0) {
+      buf.writeln(_lr('Metode', 'KASBON', w));
+    } else {
+      for (final p in t.payments) {
+        buf.writeln(_lr(p.paymentMethodName, _rp(p.amount), w));
+      }
     }
     buf.writeln(_lr('Dibayar', _rp(t.totalPaid), w));
-    buf.writeln(_lr('Kembalian', _rp(t.changeAmount), w));
+    if (t.debtAmount > 0) {
+      buf.writeln(_lr('KASBON', _rp(t.debtAmount), w));
+    } else {
+      buf.writeln(_lr('Kembalian', _rp(t.changeAmount), w));
+    }
     buf.writeln(line);
     for (final fLine in _wrapWords(footer, w)) {
       buf.writeln(_center(fLine, w));

@@ -32,6 +32,7 @@ import 'halaman_langganan.dart';
 import 'halaman_notifikasi.dart';
 import 'halaman_tentang.dart';
 import 'halaman_referral.dart';
+import 'halaman_kasbon.dart';
 
 class _NavMenu {
   final String id;
@@ -77,6 +78,7 @@ class _HalamanBerandaState extends State<HalamanBeranda> {
         const _NavMenu('beranda', 'Beranda', Icons.home_rounded),
         const _NavMenu('kasir', 'Kasir', Icons.point_of_sale_rounded),
         const _NavMenu('transaksi', 'Transaksi', Icons.receipt_long_rounded),
+        const _NavMenu('kasbon', 'Kasbon & Piutang', Icons.account_balance_wallet_rounded),
         const _NavMenu('retur', 'Retur', Icons.assignment_return_rounded),
         const _NavMenu('shift', 'Shift Kasir', Icons.access_time_filled_rounded),
         const _NavMenu('produk', 'Produk & Stok', Icons.inventory_2_rounded),
@@ -203,6 +205,8 @@ class _HalamanBerandaState extends State<HalamanBeranda> {
         );
       case 'transaksi':
         return HalamanRiwayatTransaksi(key: ValueKey('tx_${_store.storeId}'), store: _store);
+      case 'kasbon':
+        return HalamanKasbon(key: ValueKey('kasbon_${_store.storeId}'), store: _store);
       case 'retur':
         return HalamanRiwayatRetur(key: ValueKey('ret_${_store.storeId}'), store: _store);
       case 'shift':

@@ -22,6 +22,10 @@ class TransactionService {
     double tax = 0,
     String? tableName,
     String? notes,
+    int? customerId,
+    bool allowDebt = false,
+    double settleDebtAmount = 0,
+    String? debtDueDate,
   }) async {
     try {
       final res = await _dio.post(
@@ -33,6 +37,10 @@ class TransactionService {
           'tax': tax,
           if (tableName != null && tableName.trim().isNotEmpty) 'table_name': tableName.trim(),
           if (notes != null && notes.trim().isNotEmpty) 'notes': notes.trim(),
+          if (customerId != null) 'customer_id': customerId,
+          if (allowDebt) 'allow_debt': true,
+          if (settleDebtAmount > 0) 'settle_debt_amount': settleDebtAmount,
+          if (debtDueDate != null && debtDueDate.trim().isNotEmpty) 'debt_due_date': debtDueDate.trim(),
           'items': items.map((e) => e.toCheckoutJson(orderType == 'ENABLED')).toList(),
           'payments': payments.map((e) => e.toCheckoutJson()).toList(),
         },
@@ -72,7 +80,7 @@ class TransactionService {
       throw DioClient.parseError(e);
     }
   }
-  
+
   Future<PaginatedResult<dynamic>> getHistory({
     int page = 1,
     int perPage = 20,

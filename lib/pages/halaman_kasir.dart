@@ -7,11 +7,13 @@ import '../core/services/subscription_service.dart';
 import '../core/services/transaction_service.dart';
 import '../core/theme/tema.dart';
 import '../models/auth_models.dart';
+import '../models/customer_models.dart';
 import '../models/payment_method_models.dart';
 import '../models/product_models.dart';
 import '../models/shift_models.dart';
 import '../models/transaction_models.dart';
 import '../widgets/barcode_scanner_dialog.dart';
+import '../widgets/dialog_pilih_pelanggan.dart';
 import '../widgets/glass_card.dart';
 import '../widgets/popup_notifikasi.dart';
 import 'dialog_konfirmasi_pembayaran.dart';
@@ -49,6 +51,7 @@ class _HalamanKasirState extends State<HalamanKasir> {
   List<PaymentMethodModel> _paymentMethods = [];
 
   final List<CartItem> _cart = [];
+  CustomerModel? _selectedCustomer;
   int? _selectedCategoryId;
   bool _loading = true;
   bool _subscriptionActive = true;
@@ -137,6 +140,19 @@ class _HalamanKasirState extends State<HalamanKasir> {
       );
       if (mounted) setState(() => _products = res.items);
     } catch (_) {}
+  }
+
+  Future<void> _pickCustomer() async {
+    final chosen = await showDialog<CustomerModel>(
+      context: context,
+      builder: (_) => DialogPilihPelanggan(selected: _selectedCustomer),
+    );
+    if (chosen != null && mounted) {
+      setState(() {
+        _selectedCustomer = chosen;
+        _pendingIdempotencyKey = null;
+      });
+    }
   }
 
   Future<void> _scanBarcodeAndAdd() async {
@@ -332,7 +348,11 @@ class _HalamanKasirState extends State<HalamanKasir> {
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
-          ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Terapkan')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(minimumSize: const Size(0, 40)),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Terapkan'),
+          ),
         ],
       ),
     );
@@ -350,17 +370,19 @@ class _HalamanKasirState extends State<HalamanKasir> {
   Future<void> _openPaymentFlow() async {
     if (_cart.isEmpty) return;
 
-    final entries = await showModalBottomSheet<List<PaymentEntry>>(
+    final payResult = await showModalBottomSheet<PaymentDialogResult>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (_) => DialogPembayaran(
         grandTotal: _grandTotal,
         availableMethods: _paymentMethods,
+        customer: _selectedCustomer,
       ),
     );
 
-    if (entries == null || entries.isEmpty || !mounted) return;
+    if (payResult == null || !mounted) return;
+    final entries = payResult.payments;
 
     final hasNonCash = entries.any((e) => e.method != 'CASH');
     if (hasNonCash) {
@@ -368,7 +390,7 @@ class _HalamanKasirState extends State<HalamanKasir> {
         context: context,
         barrierDismissible: false,
         builder: (_) => DialogKonfirmasiPembayaran(
-          grandTotal: _grandTotal,
+          grandTotal: _grandTotal + payResult.settleDebtAmount,
           payments: entries,
         ),
       );
@@ -396,9 +418,18 @@ class _HalamanKasirState extends State<HalamanKasir> {
         tax: _tax,
         tableName: widget.store.enableTableNumber ? _tableCtrl.text.trim() : null,
         notes: _notes,
+        customerId: _selectedCustomer?.customerId,
+        allowDebt: payResult.allowDebt,
+        settleDebtAmount: payResult.settleDebtAmount,
       );
       if (!mounted) return;
       PopupNotifikasi.close(context);
+
+      final extraMsg = payResult.newDebtAmount > 0
+          ? '\nKasbon dicatat: ${_rp(payResult.newDebtAmount)}'
+          : (payResult.settleDebtAmount > 0
+              ? '\nBon lama dilunasi: ${_rp(payResult.settleDebtAmount)}'
+              : '');
 
       setState(() {
         _cart.clear();
@@ -406,6 +437,7 @@ class _HalamanKasirState extends State<HalamanKasir> {
         _tax = 0;
         _tableCtrl.clear();
         _notes = '';
+        _selectedCustomer = null;
         _pendingIdempotencyKey = null;
       });
 
@@ -413,7 +445,7 @@ class _HalamanKasirState extends State<HalamanKasir> {
         context,
         type: NotificationType.success,
         title: 'Transaksi Berhasil',
-        message: 'Invoice ${result.invoiceNumber} telah tersimpan.',
+        message: 'Invoice ${result.invoiceNumber} telah tersimpan.$extraMsg',
         buttonText: 'Lihat Struk',
         onConfirm: () async {
           await Navigator.of(context).push(
@@ -572,11 +604,69 @@ class _HalamanKasirState extends State<HalamanKasir> {
                   GlassCard(
                     padding: const EdgeInsets.all(12),
                     borderRadius: 14,
+                    onTap: _pickCustomer,
+                    child: Icon(
+                      _selectedCustomer != null
+                          ? Icons.person_rounded
+                          : Icons.person_add_alt_1_rounded,
+                      size: 22,
+                      color: _selectedCustomer != null
+                          ? AppColors.primaryEmerald
+                          : AppColors.smartBlue,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  GlassCard(
+                    padding: const EdgeInsets.all(12),
+                    borderRadius: 14,
                     onTap: _showDiscountTaxDialog,
                     child: const Icon(Icons.discount_outlined, size: 22, color: AppColors.smartBlue),
                   ),
                 ],
               ),
+              if (_selectedCustomer != null) ...[
+                const SizedBox(height: 8),
+                GlassCard(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  borderRadius: 14,
+                  onTap: _pickCustomer,
+                  child: Row(
+                    children: [
+                      const Icon(Icons.person_rounded, size: 17, color: AppColors.smartBlue),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          _selectedCustomer!.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                      if (_selectedCustomer!.totalDebt > 0)
+                        Container(
+                          margin: const EdgeInsets.only(right: 6),
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: AppColors.error.withOpacity(0.12),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            'Bon: ${_rp(_selectedCustomer!.totalDebt)}',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.error,
+                            ),
+                          ),
+                        ),
+                      InkWell(
+                        onTap: () => setState(() => _selectedCustomer = null),
+                        child: const Icon(Icons.close_rounded, size: 18, color: AppColors.textSecondary),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               const SizedBox(height: 8),
               SizedBox(
                 height: 34,
