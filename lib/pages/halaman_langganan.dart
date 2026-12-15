@@ -28,6 +28,19 @@ class _HalamanLanggananState extends State<HalamanLangganan> {
     _load();
   }
 
+  String _rp(dynamic value) {
+    final num v = (value is num) ? value : (num.tryParse('${value ?? 0}') ?? 0);
+    final neg = v < 0;
+    final s = v.abs().toStringAsFixed(0);
+    final buf = StringBuffer();
+    for (int i = 0; i < s.length; i++) {
+      final idx = s.length - i;
+      buf.write(s[i]);
+      if (idx > 1 && idx % 3 == 1) buf.write('.');
+    }
+    return '${neg ? '-' : ''}Rp $buf';
+  }
+
   Future<void> _load() async {
     setState(() {
       _loading = true;
@@ -45,6 +58,13 @@ class _HalamanLanggananState extends State<HalamanLangganan> {
       if (mounted) {
         setState(() {
           _error = e.message;
+          _loading = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = 'Gagal memuat data langganan: $e';
           _loading = false;
         });
       }
@@ -68,7 +88,7 @@ class _HalamanLanggananState extends State<HalamanLangganan> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(
-                  'Harga: Rp ${(plan['price'] as num).toStringAsFixed(0)} / ${plan['billing_cycle']}',
+                  'Harga: ${_rp(plan['price'])} / ${plan['billing_cycle']}',
                   style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.smartBlue),
                 ),
                 const SizedBox(height: 8),
@@ -93,7 +113,17 @@ class _HalamanLanggananState extends State<HalamanLangganan> {
           ),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
-            ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Kirim Pengajuan')),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                minimumSize: const Size(0, 40),
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                backgroundColor: AppColors.smartBlue,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Kirim Pengajuan'),
+            ),
           ],
         ),
       ),
@@ -146,6 +176,13 @@ class _HalamanLanggananState extends State<HalamanLangganan> {
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
           ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              minimumSize: const Size(0, 40),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              backgroundColor: AppColors.smartBlue,
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
             onPressed: () {
               if (nameCtrl.text.trim().length < 2) return;
               Navigator.pop(ctx, true);
@@ -176,11 +213,151 @@ class _HalamanLanggananState extends State<HalamanLangganan> {
     }
   }
 
+  Widget _buildHistorySection(List<dynamic> history) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SizedBox(height: 10),
+        const Text(
+          'Riwayat Langganan & Pembayaran',
+          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900, color: AppColors.textPrimary),
+        ),
+        const SizedBox(height: 8),
+        if (history.isEmpty)
+          const GlassCard(
+            child: Padding(
+              padding: EdgeInsets.symmetric(vertical: 12),
+              child: Text(
+                'Belum ada riwayat pengajuan langganan.',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+              ),
+            ),
+          )
+        else
+          GlassCard(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              children: history.asMap().entries.map((entry) {
+                final idx = entry.key;
+                final h = entry.value is Map ? Map<String, dynamic>.from(entry.value) : <String, dynamic>{};
+                final status = (h['status'] ?? 'PENDING').toString().toUpperCase();
+                final notes = (h['notes'] ?? '').toString().trim();
+
+                Color badgeBg;
+                Color badgeFg;
+                String statusLabel;
+                IconData statusIcon;
+
+                if (status == 'SUCCESS') {
+                  badgeBg = AppColors.successBackground;
+                  badgeFg = AppColors.primaryEmerald;
+                  statusLabel = 'Disetujui';
+                  statusIcon = Icons.check_circle_rounded;
+                } else if (status == 'FAILED') {
+                  badgeBg = AppColors.error.withAlpha(28);
+                  badgeFg = AppColors.error;
+                  statusLabel = 'Ditolak';
+                  statusIcon = Icons.cancel_rounded;
+                } else {
+                  badgeBg = AppColors.warning.withAlpha(35);
+                  badgeFg = AppColors.warning;
+                  statusLabel = 'Menunggu';
+                  statusIcon = Icons.hourglass_top_rounded;
+                }
+
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (idx > 0) const Divider(height: 18),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        CircleAvatar(
+                          radius: 18,
+                          backgroundColor: badgeBg,
+                          child: Icon(statusIcon, size: 18, color: badgeFg),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '${h['plan_name'] ?? 'Paket'} • ${_rp(h['amount'])}',
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w800,
+                                  color: AppColors.textPrimary,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                '${h['invoice_number'] ?? '-'}',
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.smartBlue,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                '${h['created_at'] ?? ''}',
+                                style: const TextStyle(fontSize: 11, color: AppColors.textSecondary),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: badgeBg,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Text(
+                            statusLabel,
+                            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: badgeFg),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (notes.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: status == 'FAILED'
+                              ? AppColors.error.withAlpha(18)
+                              : AppColors.lightGray.withAlpha(160),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          status == 'FAILED' ? 'Alasan ditolak: $notes' : 'Catatan: $notes',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: status == 'FAILED' ? AppColors.error : AppColors.textSecondary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                );
+              }).toList(),
+            ),
+          ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final current = _data?['current'] ?? {};
     final usage = _data?['usage'] ?? {};
     final plans = (_data?['plans'] as List<dynamic>?) ?? [];
+    final history = (_data?['payment_history'] as List<dynamic>?) ?? [];
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -226,8 +403,10 @@ class _HalamanLanggananState extends State<HalamanLangganan> {
                             ),
                             if (current['expired_at'] != null) ...[
                               const SizedBox(height: 4),
-                              Text('Aktif hingga: ${current['expired_at']}',
-                                  style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+                              Text(
+                                'Aktif hingga: ${current['expired_at']}',
+                                style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                              ),
                             ],
                             const Divider(height: 22),
                             _quotaRow('Cabang', usage['stores_used'] ?? 0, current['max_stores'] ?? 1),
@@ -246,8 +425,10 @@ class _HalamanLanggananState extends State<HalamanLangganan> {
                         ),
                       ),
                       const SizedBox(height: 16),
-                      const Text('Pilihan Paket Langganan',
-                          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900, color: AppColors.textPrimary)),
+                      const Text(
+                        'Pilihan Paket Langganan',
+                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900, color: AppColors.textPrimary),
+                      ),
                       const SizedBox(height: 8),
                       ...plans.map((p) => Padding(
                             padding: const EdgeInsets.only(bottom: 10),
@@ -260,10 +441,12 @@ class _HalamanLanggananState extends State<HalamanLangganan> {
                                   Row(
                                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                     children: [
-                                      Text(p['name'].toString().toUpperCase(),
-                                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: AppColors.textPrimary)),
                                       Text(
-                                        'Rp ${(p['price'] as num).toStringAsFixed(0)}/${p['billing_cycle']}',
+                                        p['name'].toString().toUpperCase(),
+                                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: AppColors.textPrimary),
+                                      ),
+                                      Text(
+                                        '${_rp(p['price'])}/${p['billing_cycle']}',
                                         style: const TextStyle(fontWeight: FontWeight.w900, color: AppColors.smartBlue),
                                       ),
                                     ],
@@ -283,6 +466,8 @@ class _HalamanLanggananState extends State<HalamanLangganan> {
                               ),
                             ),
                           )),
+                      _buildHistorySection(history),
+                      const SizedBox(height: 20),
                     ],
                   ),
                 ),
