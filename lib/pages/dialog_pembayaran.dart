@@ -133,17 +133,11 @@ class _DialogPembayaranState extends State<DialogPembayaran> {
 
   void _quickPayCash(double cashAmount) {
     setState(() {
+      _allowDebt = false;
       _selectedNonCash = null;
-      _entries
-        ..clear()
-        ..add(PaymentEntry(
-          method: 'CASH',
-          label: 'Tunai (CASH)',
-          amount: cashAmount,
-          confirmed: true,
-        ));
+      _entries.clear();
       _refCtrl.clear();
-      _amountCtrl.clear();
+      _amountCtrl.text = cashAmount.toStringAsFixed(0);
     });
   }
 
@@ -186,7 +180,6 @@ class _DialogPembayaranState extends State<DialogPembayaran> {
         ),
       );
     } else {
-      // Mode Kasbon: wajib ada pelanggan
       if (widget.customer == null) return;
       final newDebt = (widget.grandTotal - total).clamp(0.0, double.infinity);
       Navigator.of(context).pop(
@@ -403,8 +396,11 @@ class _DialogPembayaranState extends State<DialogPembayaran> {
                   setState(() {
                     _selectedNonCash = v;
                     final sisa = (_totalDue - _totalAdded).clamp(0.0, double.infinity);
-                    if (!_allowDebt && sisa > 0 && (_amountCtrl.text.trim().isEmpty || _entries.isEmpty)) {
-                      _amountCtrl.text = sisa.toStringAsFixed(0);
+                    if (!_allowDebt && sisa > 0) {
+                      // Selalu tampilkan nominal tagihan di kolom saat pilih QRIS/Transfer/Tunai
+                      if (v != null || _amountCtrl.text.trim().isEmpty || _entries.isEmpty) {
+                        _amountCtrl.text = sisa.toStringAsFixed(0);
+                      }
                     }
                   });
                 },
