@@ -43,4 +43,12 @@ class NotificationService {
       throw DioClient.parseError(e);
     }
   }
+  
+  Future<void> deleteNotification(int id) async {
+    await DioClient.instance.delete('/notifications/$id');
+  }
+
+  Future<void> deleteAll() async {
+    await DioClient.instance.delete('/notifications');
+  }
 }

@@ -69,6 +69,85 @@ class _HalamanNotifikasiState extends State<HalamanNotifikasi> {
     }
   }
 
+  Future<bool> _confirmDelete({required String title, required String message}) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: Text(title, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+        content: Text(message, style: const TextStyle(fontSize: 13.5, color: AppColors.textSecondary)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Batal'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.redAccent,
+              foregroundColor: Colors.white,
+              minimumSize: const Size(0, 40),
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Hapus'),
+          ),
+        ],
+      ),
+    );
+    return ok == true;
+  }
+
+  Future<void> _deleteOne(dynamic item, int index) async {
+    final id = int.tryParse('${item['notification_id'] ?? 0}') ?? 0;
+    if (id <= 0) return;
+
+    final confirmed = await _confirmDelete(
+      title: 'Hapus Pesan?',
+      message: 'Notifikasi "${item['title'] ?? 'Pesan'}" akan dihapus permanen.',
+    );
+    if (!confirmed) return;
+
+    try {
+      await _service.deleteNotification(id);
+      if (!mounted) return;
+      setState(() {
+        if (index >= 0 && index < _items.length) {
+          _items.removeAt(index);
+        }
+      });
+      widget.onReadChanged?.call();
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      PopupNotifikasi.show(context, type: NotificationType.error, title: 'Gagal', message: e.message);
+    }
+  }
+
+  Future<void> _deleteAll() async {
+    if (_items.isEmpty) return;
+
+    final confirmed = await _confirmDelete(
+      title: 'Hapus Semua Pesan?',
+      message: 'Semua notifikasi di daftar ini akan dihapus permanen.',
+    );
+    if (!confirmed) return;
+
+    try {
+      await _service.deleteAll();
+      if (!mounted) return;
+      setState(() => _items = []);
+      widget.onReadChanged?.call();
+      PopupNotifikasi.show(
+        context,
+        type: NotificationType.success,
+        title: 'Terhapus',
+        message: 'Semua notifikasi berhasil dihapus.',
+      );
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      PopupNotifikasi.show(context, type: NotificationType.error, title: 'Gagal', message: e.message);
+    }
+  }
+
   Future<void> _openDetail(dynamic item) async {
     final id = int.tryParse('${item['notification_id'] ?? 0}') ?? 0;
     if (id > 0 && !_isRead(item['is_read'])) {
@@ -95,7 +174,7 @@ class _HalamanNotifikasiState extends State<HalamanNotifikasi> {
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
+            padding: const EdgeInsets.fromLTRB(16, 6, 12, 6),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
@@ -103,10 +182,23 @@ class _HalamanNotifikasiState extends State<HalamanNotifikasi> {
                   'Pesan',
                   style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: AppColors.textPrimary),
                 ),
-                TextButton.icon(
-                  onPressed: _items.isEmpty ? null : _markAll,
-                  icon: const Icon(Icons.done_all_rounded, size: 18),
-                  label: const Text('Tandai Semua'),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextButton.icon(
+                      onPressed: _items.isEmpty ? null : _markAll,
+                      icon: const Icon(Icons.done_all_rounded, size: 18),
+                      label: const Text('Tandai Semua'),
+                    ),
+                    IconButton(
+                      tooltip: 'Hapus Semua',
+                      onPressed: _items.isEmpty ? null : _deleteAll,
+                      icon: Icon(
+                        Icons.delete_sweep_rounded,
+                        color: _items.isEmpty ? AppColors.textSecondary.withValues(alpha: 0.4) : Colors.redAccent,
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -128,7 +220,7 @@ class _HalamanNotifikasiState extends State<HalamanNotifikasi> {
                                 final n = _items[i];
                                 final unread = !_isRead(n['is_read']);
                                 return GlassCard(
-                                  padding: const EdgeInsets.all(14),
+                                  padding: const EdgeInsets.fromLTRB(14, 14, 8, 14),
                                   borderRadius: 16,
                                   color: unread ? AppColors.cardSolid : AppColors.card,
                                   onTap: () => _openDetail(n),
@@ -161,7 +253,10 @@ class _HalamanNotifikasiState extends State<HalamanNotifikasi> {
                                                   ),
                                                 ),
                                                 if (unread)
-                                                  const Icon(Icons.circle, size: 8, color: AppColors.smartBlue),
+                                                  const Padding(
+                                                    padding: EdgeInsets.only(right: 4),
+                                                    child: Icon(Icons.circle, size: 8, color: AppColors.smartBlue),
+                                                  ),
                                               ],
                                             ),
                                             const SizedBox(height: 4),
@@ -177,6 +272,16 @@ class _HalamanNotifikasiState extends State<HalamanNotifikasi> {
                                               style: const TextStyle(fontSize: 10, color: AppColors.textSecondary),
                                             ),
                                           ],
+                                        ),
+                                      ),
+                                      IconButton(
+                                        tooltip: 'Hapus',
+                                        visualDensity: VisualDensity.compact,
+                                        onPressed: () => _deleteOne(n, i),
+                                        icon: const Icon(
+                                          Icons.delete_outline_rounded,
+                                          size: 20,
+                                          color: Colors.redAccent,
                                         ),
                                       ),
                                     ],
