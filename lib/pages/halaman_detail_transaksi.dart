@@ -26,6 +26,7 @@ class HalamanDetailTransaksi extends StatefulWidget {
 class _HalamanDetailTransaksiState extends State<HalamanDetailTransaksi> {
   final _service = TransactionService();
   TransactionDetailModel? _tx;
+  Map<String, dynamic> _rawDetail = {};
   bool _loading = true;
   String? _error;
   bool _changed = false;
@@ -45,9 +46,18 @@ class _HalamanDetailTransaksiState extends State<HalamanDetailTransaksi> {
     });
     try {
       final data = await _service.getDetail(widget.transactionId);
+      Map<String, dynamic> raw = {};
+      try {
+        final rawRes = await DioClient.instance.get('/transactions/${widget.transactionId}');
+        if (rawRes.data is Map && rawRes.data['data'] is Map) {
+          raw = Map<String, dynamic>.from(rawRes.data['data'] as Map);
+        }
+      } catch (_) {}
+
       if (!mounted) return;
       setState(() {
         _tx = data;
+        _rawDetail = raw;
         _loading = false;
       });
     } on ApiException catch (e) {
@@ -57,6 +67,18 @@ class _HalamanDetailTransaksiState extends State<HalamanDetailTransaksi> {
         _loading = false;
       });
     }
+  }
+
+  String _rp(num value) {
+    final neg = value < 0;
+    final s = value.abs().toStringAsFixed(0);
+    final buf = StringBuffer();
+    for (int i = 0; i < s.length; i++) {
+      final idx = s.length - i;
+      buf.write(s[i]);
+      if (idx > 1 && idx % 3 == 1) buf.write('.');
+    }
+    return '${neg ? '-' : ''}Rp $buf';
   }
 
   Future<void> _cancelTx() async {
@@ -73,7 +95,12 @@ class _HalamanDetailTransaksiState extends State<HalamanDetailTransaksi> {
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Tutup')),
           ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: AppColors.error),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.error,
+              foregroundColor: Colors.white,
+              minimumSize: const Size(0, 40),
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+            ),
             onPressed: () {
               if (reasonCtrl.text.trim().length < 3) return;
               Navigator.pop(ctx, true);
@@ -94,6 +121,7 @@ class _HalamanDetailTransaksiState extends State<HalamanDetailTransaksi> {
         _tx = updated;
         _changed = true;
       });
+      _load();
       PopupNotifikasi.show(
         context,
         type: NotificationType.success,
@@ -132,6 +160,30 @@ class _HalamanDetailTransaksiState extends State<HalamanDetailTransaksi> {
 
   Widget _buildBody(TransactionDetailModel t) {
     final isCompleted = t.transactionStatus == 'COMPLETED';
+    final returnedTotal = (_rawDetail['returned_total'] as num?)?.toDouble() ?? 0.0;
+    final netTotal = (_rawDetail['net_total'] as num?)?.toDouble() ?? (t.grandTotal - returnedTotal);
+    final List<dynamic> returnsList = (_rawDetail['returns'] is List) ? (_rawDetail['returns'] as List) : [];
+    final List<dynamic> rawItems = (_rawDetail['items'] is List) ? (_rawDetail['items'] as List) : [];
+
+    final displayStatus = _rawDetail['display_status']?.toString() ??
+        ((t.transactionStatus == 'COMPLETED' && returnedTotal > 0) ? 'PARTIAL_REFUND' : t.transactionStatus);
+
+    String statusLabel = displayStatus;
+    Color statusColor = AppColors.primaryEmerald;
+    if (displayStatus == 'PARTIAL_REFUND') {
+      statusLabel = 'RETUR SEBAGIAN';
+      statusColor = AppColors.warning;
+    } else if (displayStatus == 'REFUNDED') {
+      statusLabel = 'DIRETUR PENUH';
+      statusColor = AppColors.warning;
+    } else if (displayStatus == 'CANCELED') {
+      statusLabel = 'DIBATALKAN';
+      statusColor = AppColors.error;
+    } else if (displayStatus == 'COMPLETED') {
+      statusLabel = 'SELESAI';
+      statusColor = AppColors.primaryEmerald;
+    }
+
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
@@ -139,36 +191,192 @@ class _HalamanDetailTransaksiState extends State<HalamanDetailTransaksi> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(t.invoiceNumber, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: AppColors.smartBlue)),
-              Text('Status: ${t.transactionStatus} • Kasir: ${t.cashierName}',
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Expanded(
+                    child: Text(
+                      t.invoiceNumber,
+                      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: AppColors.smartBlue),
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: statusColor.withAlpha(32),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      statusLabel,
+                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: statusColor),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text('Kasir: ${t.cashierName}',
                   style: const TextStyle(color: AppColors.textSecondary, fontWeight: FontWeight.w600)),
               Text(t.createdAt, style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
               const Divider(height: 20),
-              ...t.items.map((i) => Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Expanded(child: Text('${i.productName} (${i.quantity}x)')),
-                        Text('Rp ${i.subtotal.toStringAsFixed(0)}', style: const TextStyle(fontWeight: FontWeight.w800)),
-                      ],
-                    ),
-                  )),
+              ...List.generate(t.items.length, (idx) {
+                final i = t.items[idx];
+                int returnedQty = 0;
+                if (idx < rawItems.length && rawItems[idx] is Map) {
+                  returnedQty = (rawItems[idx]['returned_qty'] as num?)?.toInt() ?? 0;
+                }
+                return Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('${i.productName} (${i.quantity}x)',
+                                style: const TextStyle(fontWeight: FontWeight.w600)),
+                            if (returnedQty > 0)
+                              Container(
+                                margin: const EdgeInsets.only(top: 3),
+                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: AppColors.error.withAlpha(24),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  'Diretur ${returnedQty}x',
+                                  style: const TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: AppColors.error,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      Text(_rp(i.subtotal), style: const TextStyle(fontWeight: FontWeight.w800)),
+                    ],
+                  ),
+                );
+              }),
               const Divider(height: 20),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   const Text('Grand Total', style: TextStyle(fontWeight: FontWeight.w800)),
-                  Text('Rp ${t.grandTotal.toStringAsFixed(0)}',
-                      style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: AppColors.textPrimary)),
+                  Text(_rp(t.grandTotal),
+                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: AppColors.textPrimary)),
                 ],
               ),
-              const SizedBox(height: 6),
-              ...t.payments.map((p) => Text('${p.paymentMethodName}: Rp ${p.amount.toStringAsFixed(0)}',
+              if (returnedTotal > 0) ...[
+                const SizedBox(height: 6),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text('Total Retur / Refund', style: TextStyle(fontWeight: FontWeight.w700, color: AppColors.error)),
+                    Text('-${_rp(returnedTotal)}',
+                        style: const TextStyle(fontWeight: FontWeight.w900, color: AppColors.error)),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text('Total Bersih', style: TextStyle(fontWeight: FontWeight.w800, color: AppColors.smartBlue)),
+                    Text(_rp(netTotal < 0 ? 0 : netTotal),
+                        style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: AppColors.smartBlue)),
+                  ],
+                ),
+              ],
+              const SizedBox(height: 8),
+              ...t.payments.map((p) => Text('${p.paymentMethodName}: ${_rp(p.amount)}',
                   style: const TextStyle(fontSize: 12, color: AppColors.textSecondary))),
             ],
           ),
         ),
+        if (returnsList.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          GlassCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Row(
+                  children: [
+                    Icon(Icons.assignment_return_rounded, size: 18, color: AppColors.error),
+                    SizedBox(width: 6),
+                    Text(
+                      'Rincian Retur Transaksi',
+                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: AppColors.textPrimary),
+                    ),
+                  ],
+                ),
+                const Divider(height: 18),
+                ...returnsList.map((r) {
+                  final List<dynamic> rItems = (r['items'] is List) ? (r['items'] as List) : [];
+                  final reason = (r['reason']?.toString() ?? '').trim();
+                  return Container(
+                    margin: const EdgeInsets.only(bottom: 10),
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: AppColors.error.withAlpha(14),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: AppColors.error.withAlpha(45)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              r['return_number']?.toString() ?? '-',
+                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5),
+                            ),
+                            Text(
+                              '-${_rp((r['total_amount'] as num?) ?? 0)}',
+                              style: const TextStyle(fontWeight: FontWeight.w900, color: AppColors.error, fontSize: 13),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '${r['refund_method'] ?? '-'} • ${r['created_at'] ?? ''}',
+                          style: const TextStyle(fontSize: 11, color: AppColors.textSecondary),
+                        ),
+                        if (reason.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 3),
+                            child: Text('Alasan: $reason',
+                                style: const TextStyle(fontSize: 11.5, color: AppColors.textPrimary)),
+                          ),
+                        if (rItems.isNotEmpty) ...[
+                          const SizedBox(height: 6),
+                          ...rItems.map((ri) => Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      '• ${ri['product_name'] ?? '-'} (${ri['quantity'] ?? 0}x)',
+                                      style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+                                    ),
+                                  ),
+                                  Text(
+                                    '-${_rp((ri['amount'] as num?) ?? 0)}',
+                                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AppColors.error),
+                                  ),
+                                ],
+                              )),
+                        ],
+                      ],
+                    ),
+                  );
+                }),
+              ],
+            ),
+          ),
+        ],
         const SizedBox(height: 12),
         GradientButton(
           label: 'Lihat / Cetak Ulang Struk',
@@ -195,18 +403,20 @@ class _HalamanDetailTransaksiState extends State<HalamanDetailTransaksi> {
               }
             },
           ),
-          const SizedBox(height: 10),
-          OutlinedButton.icon(
-            style: OutlinedButton.styleFrom(
-              minimumSize: const Size.fromHeight(48),
-              foregroundColor: AppColors.error,
-              side: const BorderSide(color: AppColors.error),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          if (returnedTotal <= 0) ...[
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size.fromHeight(48),
+                foregroundColor: AppColors.error,
+                side: const BorderSide(color: AppColors.error),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+              ),
+              icon: const Icon(Icons.cancel_outlined),
+              label: const Text('Batalkan Transaksi'),
+              onPressed: _cancelTx,
             ),
-            icon: const Icon(Icons.cancel_outlined),
-            label: const Text('Batalkan Transaksi'),
-            onPressed: _cancelTx,
-          ),
+          ],
         ],
       ],
     );

@@ -6,6 +6,7 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:print_bluetooth_thermal/print_bluetooth_thermal.dart';
 import 'package:printing/printing.dart';
 import '../../models/auth_models.dart';
+import '../../models/shift_models.dart';
 import 'permission_service.dart';
 import 'settings_service.dart';
 
@@ -21,6 +22,12 @@ class ReportPrinterService {
       if (idx > 1 && idx % 3 == 1) buf.write('.');
     }
     return '${neg ? '-' : ''}Rp$buf';
+  }
+
+  static String _nowLocal() {
+    final n = DateTime.now();
+    String two(int x) => x.toString().padLeft(2, '0');
+    return '${n.year}-${two(n.month)}-${two(n.day)} ${two(n.hour)}:${two(n.minute)}:${two(n.second)}';
   }
 
   static String _line(int width, [String ch = '-']) => List.filled(width, ch).join();
@@ -60,7 +67,7 @@ class ReportPrinterService {
     sb.writeln(_center(store.businessName, width));
     sb.writeln(_center(store.name, width));
     sb.writeln(_center('${period['date_from'] ?? ''} s/d ${period['date_to'] ?? ''}', width));
-    sb.writeln(_center('Cetak: ${report['printed_at'] ?? ''}', width));
+    sb.writeln(_center('Cetak: ${_nowLocal()}', width));
     sb.writeln(_line(width, '='));
 
     // 1. Ringkasan Penjualan
@@ -138,9 +145,178 @@ class ReportPrinterService {
     final List<int> bytes = [
       0x1B, 0x40, // ESC @ init printer
       ...utf8.encode(sb.toString()),
-      0x1D, 0x56, 0x41, 0x10, // Partial cut (jika printer mendukung)
+      0x1D, 0x56, 0x41, 0x10, // Partial cut
     ];
     return bytes;
+  }
+
+  static List<int> _buildShiftEscPosBytes(ShiftModel shift, StoreModel store, String paperSize) {
+    final width = paperSize == '80' ? 48 : 32;
+    final sb = StringBuffer();
+
+    sb.writeln(_center('LAPORAN SHIFT KASIR', width));
+    sb.writeln(_center(store.businessName, width));
+    sb.writeln(_center(store.name, width));
+    sb.writeln(_center('Cetak: ${_nowLocal()}', width));
+    sb.writeln(_line(width, '='));
+
+    sb.writeln(_lr('Shift', shift.shiftName ?? 'Shift #${shift.shiftId}', width));
+    sb.writeln(_lr('Kasir', shift.cashierName, width));
+    sb.writeln(_lr('Status', shift.status, width));
+    sb.writeln(_lr('Dibuka', shift.openedAt, width));
+    sb.writeln(_lr('Ditutup', shift.closedAt ?? '-', width));
+    sb.writeln(_lr('Jml Transaksi', '${shift.transactionCount}', width));
+    sb.writeln(_line(width));
+
+    sb.writeln('REKAP KAS');
+    sb.writeln(_lr('Modal Awal', _rp(shift.openingCash), width));
+    sb.writeln(_lr('Kas Masuk', _rp(shift.totalCashIn), width));
+    sb.writeln(_lr('Kas Keluar', _rp(shift.totalCashOut), width));
+    sb.writeln(_lr('Tunai Bersih', _rp(shift.netCashSales), width));
+    sb.writeln(_lr('KAS SEHARUSNYA', _rp(shift.expectedCash), width));
+
+    if (shift.status == 'CLOSED') {
+      sb.writeln(_lr('KAS FISIK', _rp(shift.actualCash), width));
+      final diffPrefix = shift.difference >= 0 ? '+' : '';
+      sb.writeln(_lr('SELISIH', '$diffPrefix${_rp(shift.difference)}', width));
+    }
+
+    if (shift.paymentBreakdown.isNotEmpty) {
+      sb.writeln(_line(width));
+      sb.writeln('RINGKASAN PEMBAYARAN');
+      for (final p in shift.paymentBreakdown) {
+        sb.writeln(_lr('${p.method} (${p.txCount}x)', _rp(p.totalAmount), width));
+      }
+    }
+
+    sb.writeln(_line(width, '='));
+    sb.writeln(_center('Smart Kasir POS', width));
+    sb.writeln('\n\n\n');
+
+    return [
+      0x1B, 0x40,
+      ...utf8.encode(sb.toString()),
+      0x1D, 0x56, 0x41, 0x10,
+    ];
+  }
+
+  /// Cetak Laporan Shift otomatis mengikuti koneksi printer yang aktif.
+  static Future<String> printShiftAuto(
+    BuildContext context, {
+    required ShiftModel shift,
+    required StoreModel store,
+  }) async {
+    final cfg = await SettingsService.loadPrinterConfig();
+    final connection = (cfg['connection']?.toString() ?? 'USB_OTG').toUpperCase();
+    final paperSize = cfg['paper_size']?.toString() ?? '58';
+    final target = (cfg['target']?.toString() ?? '').trim();
+
+    if (connection == 'BLUETOOTH') {
+      final allowed = await PermissionService.ensureBluetoothPermissions(context);
+      if (!allowed) throw Exception('Izin Bluetooth ditolak.');
+      if (target.isEmpty) {
+        throw Exception('Printer Bluetooth belum dipilih di menu Printer.');
+      }
+
+      bool connected = await PrintBluetoothThermal.connectionStatus;
+      if (!connected) {
+        connected = await PrintBluetoothThermal.connect(macPrinterAddress: target);
+      }
+      if (!connected) {
+        throw Exception('Gagal terhubung ke printer Bluetooth ($target). Pastikan printer menyala.');
+      }
+
+      final bytes = _buildShiftEscPosBytes(shift, store, paperSize);
+      final ok = await PrintBluetoothThermal.writeBytes(bytes);
+      if (!ok) throw Exception('Gagal mengirim laporan shift ke printer Bluetooth.');
+      return 'Bluetooth Thermal (${paperSize}mm)';
+    }
+
+    if (connection == 'WIFI' || connection == 'LAN') {
+      if (target.isEmpty) {
+        throw Exception('Alamat IP:Port printer $connection belum diatur di menu Printer.');
+      }
+      final parts = target.split(':');
+      final host = parts.first.trim();
+      final port = parts.length > 1 ? (int.tryParse(parts[1].trim()) ?? 9100) : 9100;
+
+      final socket = await Socket.connect(host, port, timeout: const Duration(seconds: 6));
+      try {
+        socket.add(_buildShiftEscPosBytes(shift, store, paperSize));
+        await socket.flush();
+      } finally {
+        await socket.close();
+      }
+      return '$connection ($host:$port • ${paperSize}mm)';
+    }
+
+    await printShiftPdf(shift: shift, store: store);
+    return 'Sistem Print Android (USB OTG / PDF)';
+  }
+
+  /// Cetak atau simpan PDF Laporan Shift.
+  static Future<void> printShiftPdf({
+    required ShiftModel shift,
+    required StoreModel store,
+  }) async {
+    final doc = pw.Document();
+    final diffPrefix = shift.difference >= 0 ? '+' : '';
+
+    doc.addPage(
+      pw.MultiPage(
+        pageFormat: PdfPageFormat.a4,
+        margin: const pw.EdgeInsets.all(28),
+        build: (_) => [
+          pw.Text('LAPORAN SHIFT KASIR', style: pw.TextStyle(fontSize: 18, fontWeight: pw.FontWeight.bold)),
+          pw.SizedBox(height: 4),
+          pw.Text('${store.businessName} — ${store.name}', style: const pw.TextStyle(fontSize: 12)),
+          pw.Text(
+            '${shift.shiftName ?? 'Shift #${shift.shiftId}'}  |  Kasir: ${shift.cashierName}  |  Dicetak: ${_nowLocal()}',
+            style: const pw.TextStyle(fontSize: 10, color: PdfColors.grey700),
+          ),
+          pw.Divider(height: 20),
+
+          pw.Text('1. Rekapitulasi Kas Shift', style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold)),
+          pw.SizedBox(height: 6),
+          pw.TableHelper.fromTextArray(
+            headers: const ['Keterangan', 'Nilai'],
+            data: [
+              ['Status Shift', shift.status],
+              ['Waktu Dibuka', shift.openedAt],
+              ['Waktu Ditutup', shift.closedAt ?? '-'],
+              ['Jumlah Transaksi', '${shift.transactionCount}'],
+              ['Modal Awal', _rp(shift.openingCash)],
+              ['Kas Masuk', _rp(shift.totalCashIn)],
+              ['Kas Keluar', _rp(shift.totalCashOut)],
+              ['Penjualan Tunai Bersih', _rp(shift.netCashSales)],
+              ['Kas Seharusnya', _rp(shift.expectedCash)],
+              if (shift.status == 'CLOSED') ['Kas Fisik', _rp(shift.actualCash)],
+              if (shift.status == 'CLOSED') ['Selisih Kas', '$diffPrefix${_rp(shift.difference)}'],
+            ],
+            headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10),
+            cellStyle: const pw.TextStyle(fontSize: 10),
+          ),
+          if (shift.paymentBreakdown.isNotEmpty) ...[
+            pw.SizedBox(height: 16),
+            pw.Text('2. Ringkasan Metode Pembayaran', style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold)),
+            pw.SizedBox(height: 6),
+            pw.TableHelper.fromTextArray(
+              headers: const ['Metode Pembayaran', 'Jumlah Transaksi', 'Total'],
+              data: shift.paymentBreakdown
+                  .map((p) => [p.method, '${p.txCount}x', _rp(p.totalAmount)])
+                  .toList(),
+              headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10),
+              cellStyle: const pw.TextStyle(fontSize: 10),
+            ),
+          ],
+        ],
+      ),
+    );
+
+    await Printing.layoutPdf(
+      name: 'Laporan_Shift_${shift.shiftId}_${store.name}.pdf',
+      onLayout: (_) async => doc.save(),
+    );
   }
 
   /// Cetak otomatis mengikuti koneksi printer yang tersimpan di Pengaturan Printer.
@@ -221,7 +397,7 @@ class ReportPrinterService {
           pw.Text('LAPORAN PENJUALAN LENGKAP', style: pw.TextStyle(fontSize: 18, fontWeight: pw.FontWeight.bold)),
           pw.SizedBox(height: 4),
           pw.Text('${store.businessName} — ${store.name}', style: const pw.TextStyle(fontSize: 12)),
-          pw.Text('Periode: ${period['date_from'] ?? ''} s/d ${period['date_to'] ?? ''}  |  Dicetak: ${report['printed_at'] ?? ''}',
+          pw.Text('Periode: ${period['date_from'] ?? ''} s/d ${period['date_to'] ?? ''}  |  Dicetak: ${_nowLocal()}',
               style: const pw.TextStyle(fontSize: 10, color: PdfColors.grey700)),
           pw.Divider(height: 20),
 

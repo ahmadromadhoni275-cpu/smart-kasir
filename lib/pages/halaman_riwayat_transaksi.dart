@@ -86,9 +86,25 @@ class _HalamanRiwayatTransaksiState extends State<HalamanRiwayatTransaksi> {
       case 'CANCELED':
         return AppColors.error;
       case 'REFUNDED':
+      case 'PARTIAL_REFUND':
         return AppColors.warning;
       default:
         return AppColors.textSecondary;
+    }
+  }
+
+  String _statusLabel(String status) {
+    switch (status) {
+      case 'COMPLETED':
+        return 'SELESAI';
+      case 'CANCELED':
+        return 'DIBATALKAN';
+      case 'REFUNDED':
+        return 'DIRETUR PENUH';
+      case 'PARTIAL_REFUND':
+        return 'RETUR SEBAGIAN';
+      default:
+        return status;
     }
   }
 
@@ -169,8 +185,12 @@ class _HalamanRiwayatTransaksiState extends State<HalamanRiwayatTransaksi> {
                                       );
                                     }
                                     final t = _items[i];
-                                    final st = t['transaction_status']?.toString() ?? 'COMPLETED';
-                                    final col = _statusColor(st);
+                                    final returnedTotal = (t['returned_total'] as num?)?.toDouble() ?? 0.0;
+                                    final rawStatus = t['transaction_status']?.toString() ?? 'COMPLETED';
+                                    final displayStatus = t['display_status']?.toString() ??
+                                        ((rawStatus == 'COMPLETED' && returnedTotal > 0) ? 'PARTIAL_REFUND' : rawStatus);
+                                    final col = _statusColor(displayStatus);
+
                                     return GlassCard(
                                       padding: const EdgeInsets.all(14),
                                       borderRadius: 16,
@@ -195,6 +215,18 @@ class _HalamanRiwayatTransaksiState extends State<HalamanRiwayatTransaksi> {
                                                     style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.textPrimary)),
                                                 Text('${t['cashier_name']} • ${t['created_at']}',
                                                     style: const TextStyle(fontSize: 11, color: AppColors.textSecondary)),
+                                                if (returnedTotal > 0)
+                                                  Padding(
+                                                    padding: const EdgeInsets.only(top: 3),
+                                                    child: Text(
+                                                      'Retur: -Rp ${returnedTotal.toStringAsFixed(0)}',
+                                                      style: const TextStyle(
+                                                        fontSize: 11,
+                                                        fontWeight: FontWeight.w700,
+                                                        color: AppColors.error,
+                                                      ),
+                                                    ),
+                                                  ),
                                               ],
                                             ),
                                           ),
@@ -212,8 +244,10 @@ class _HalamanRiwayatTransaksiState extends State<HalamanRiwayatTransaksi> {
                                                   color: col.withAlpha(32),
                                                   borderRadius: BorderRadius.circular(10),
                                                 ),
-                                                child: Text(st,
-                                                    style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: col)),
+                                                child: Text(
+                                                  _statusLabel(displayStatus),
+                                                  style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: col),
+                                                ),
                                               ),
                                             ],
                                           ),

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import '../core/network/dio_client.dart';
+import '../core/services/report_printer_service.dart';
+import '../core/services/settings_service.dart';
 import '../core/services/shift_service.dart';
 import '../core/theme/tema.dart';
 import '../models/auth_models.dart';
@@ -61,6 +63,108 @@ class _HalamanLaporanShiftState extends State<HalamanLaporanShift> {
     }
   }
 
+  Future<void> _openPrintOptions(ShiftModel shift) async {
+    final cfg = await SettingsService.loadPrinterConfig();
+    final conn = (cfg['connection']?.toString() ?? 'USB_OTG').toUpperCase();
+    final paper = cfg['paper_size']?.toString() ?? '58';
+    if (!mounted) return;
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetCtx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 22),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'Cetak Laporan Shift',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: AppColors.textPrimary),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '${shift.shiftName ?? 'Shift #${shift.shiftId}'} • Kasir: ${shift.cashierName}',
+                style: const TextStyle(fontSize: 12, color: AppColors.textSecondary, fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 14),
+              ListTile(
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                tileColor: AppColors.lightGray,
+                leading: const CircleAvatar(
+                  backgroundColor: AppColors.smartBlue,
+                  child: Icon(Icons.print_rounded, color: Colors.white),
+                ),
+                title: Text('Cetak ke Printer Aktif ($conn)', style: const TextStyle(fontWeight: FontWeight.w800)),
+                subtitle: Text('Otomatis mengikuti koneksi printer & kertas ${paper}mm', style: const TextStyle(fontSize: 12)),
+                onTap: () {
+                  Navigator.of(sheetCtx).pop();
+                  _doPrint(shift, asPdf: false);
+                },
+              ),
+              const SizedBox(height: 10),
+              ListTile(
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                tileColor: AppColors.lightGray,
+                leading: const CircleAvatar(
+                  backgroundColor: AppColors.primaryEmerald,
+                  child: Icon(Icons.picture_as_pdf_rounded, color: Colors.white),
+                ),
+                title: const Text('Cetak / Simpan PDF (A4)', style: TextStyle(fontWeight: FontWeight.w800)),
+                subtitle: const Text('Format dokumen lengkap rekap kas & pembayaran shift', style: const TextStyle(fontSize: 12)),
+                onTap: () {
+                  Navigator.of(sheetCtx).pop();
+                  _doPrint(shift, asPdf: true);
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _doPrint(ShiftModel shift, {required bool asPdf}) async {
+    PopupNotifikasi.showLoading(
+      context,
+      title: 'Mencetak Laporan Shift...',
+      message: 'Mengirim data rekap kas dan pembayaran ke printer.',
+    );
+    try {
+      if (asPdf) {
+        if (mounted) PopupNotifikasi.close(context);
+        await ReportPrinterService.printShiftPdf(shift: shift, store: widget.store);
+      } else {
+        final via = await ReportPrinterService.printShiftAuto(
+          context,
+          shift: shift,
+          store: widget.store,
+        );
+        if (!mounted) return;
+        PopupNotifikasi.close(context);
+        PopupNotifikasi.show(
+          context,
+          type: NotificationType.success,
+          title: 'Laporan Shift Dicetak',
+          message: 'Laporan berhasil dikirim ke $via.',
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      PopupNotifikasi.close(context);
+      PopupNotifikasi.show(
+        context,
+        type: NotificationType.error,
+        title: 'Gagal Mencetak',
+        message: e.toString().replaceFirst('Exception: ', ''),
+      );
+    }
+  }
+
   String _rp(double value) {
     final neg = value < 0;
     final s = value.abs().toStringAsFixed(0);
@@ -77,7 +181,17 @@ class _HalamanLaporanShiftState extends State<HalamanLaporanShift> {
   Widget build(BuildContext context) {
     return Scaffold(
       extendBodyBehindAppBar: true,
-      appBar: AppBar(title: const Text('Laporan Shift', style: TextStyle(fontWeight: FontWeight.w800))),
+      appBar: AppBar(
+        title: const Text('Laporan Shift', style: TextStyle(fontWeight: FontWeight.w800)),
+        actions: [
+          if (_report != null)
+            IconButton(
+              tooltip: 'Cetak Laporan Shift',
+              icon: const Icon(Icons.print_rounded, color: AppColors.smartBlue),
+              onPressed: () => _openPrintOptions(_report!),
+            ),
+        ],
+      ),
       body: CrystalBackground(
         child: SafeArea(
           child: _loading
@@ -142,14 +256,7 @@ class _HalamanLaporanShiftState extends State<HalamanLaporanShift> {
         GradientButton(
           label: 'Cetak Laporan Shift',
           icon: Icons.print_rounded,
-          onPressed: () {
-            PopupNotifikasi.show(
-              context,
-              type: NotificationType.info,
-              title: 'Cetak Laporan Shift',
-              message: 'Koneksi printer 58/80 mm akan dihubungkan pada tahap Modul Struk & Printer.',
-            );
-          },
+          onPressed: () => _openPrintOptions(r),
         ),
       ],
     );

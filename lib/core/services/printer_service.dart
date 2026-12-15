@@ -39,18 +39,82 @@ class PrinterService {
   }
 
   static String _center(String text, int width) {
-    if (text.length >= width) return text;
-    final pad = ((width - text.length) / 2).floor();
-    return '${' ' * pad}$text';
+    final t = text.trim();
+    if (t.length >= width) return t;
+    final pad = ((width - t.length) / 2).floor();
+    return '${' ' * pad}$t';
+  }
+
+  /// Bungkus teks per kata agar tidak pernah terpotong di tengah kata.
+  static List<String> _wrapWords(String text, int maxWidth) {
+    final List<String> result = [];
+    final paragraphs = text.replaceAll('\r\n', '\n').split('\n');
+
+    for (final rawPara in paragraphs) {
+      final para = rawPara.trim();
+      if (para.isEmpty) {
+        result.add('');
+        continue;
+      }
+
+      final words = para.split(RegExp(r'\s+'));
+      String current = '';
+
+      for (final word in words) {
+        if (word.isEmpty) continue;
+
+        if (current.isEmpty) {
+          if (word.length <= maxWidth) {
+            current = word;
+          } else {
+            // Jika 1 kata melebihi lebar kertas, potong rapi per maxWidth
+            for (int i = 0; i < word.length; i += maxWidth) {
+              final end = (i + maxWidth > word.length) ? word.length : i + maxWidth;
+              final chunk = word.substring(i, end);
+              if (end < word.length) {
+                result.add(chunk);
+              } else {
+                current = chunk;
+              }
+            }
+          }
+        } else if (current.length + 1 + word.length <= maxWidth) {
+          current = '$current $word';
+        } else {
+          result.add(current);
+          if (word.length <= maxWidth) {
+            current = word;
+          } else {
+            current = '';
+            for (int i = 0; i < word.length; i += maxWidth) {
+              final end = (i + maxWidth > word.length) ? word.length : i + maxWidth;
+              final chunk = word.substring(i, end);
+              if (end < word.length) {
+                result.add(chunk);
+              } else {
+                current = chunk;
+              }
+            }
+          }
+        }
+      }
+
+      if (current.isNotEmpty) {
+        result.add(current);
+      }
+    }
+
+    return result;
   }
 
   static List<int> _buildReceiptEscPosBytes(StoreModel store, TransactionDetailModel t, String paperSize) {
     final w = _lineWidth(paperSize);
+    final doubleWidthMax = w ~/ 2; // 16 karakter di 58mm, 24 di 80mm
     final line = '-' * w;
 
     final businessName = store.businessName.trim();
     final storeName = (t.store['name']?.toString() ?? store.name).trim();
-    final headerTitle = businessName.isNotEmpty ? businessName : storeName;
+    final headerTitle = (businessName.isNotEmpty ? businessName : storeName).toUpperCase();
     final showBranch = storeName.isNotEmpty &&
         storeName.toLowerCase() != headerTitle.toLowerCase();
     final address = (t.store['address']?.toString() ?? store.address ?? '').trim();
@@ -60,18 +124,39 @@ class PrinterService {
     final bytes = <int>[];
     bytes.addAll([0x1B, 0x40]); // ESC @ Init printer
 
-    // HEADER BESAR, TEBAL, RATA TENGAH
+    // HEADER RATA TENGAH + AUTO UKURAN FONT SESUAI PANJANG TEKS
     bytes.addAll([0x1B, 0x61, 0x01]); // Center
     bytes.addAll([0x1B, 0x45, 0x01]); // Bold ON
-    bytes.addAll([0x1D, 0x21, 0x11]); // Double Width + Double Height
-    bytes.addAll(utf8.encode('${headerTitle.toUpperCase()}\n'));
+    if (headerTitle.length <= doubleWidthMax) {
+      // Pendek: Double Width + Double Height (besar maksimal, 1 baris)
+      bytes.addAll([0x1D, 0x21, 0x11]);
+      bytes.addAll(utf8.encode('$headerTitle\n'));
+    } else {
+      // Panjang: Double Height + Bold (lebar normal, muat 32/48 kolom, wrap per kata)
+      bytes.addAll([0x1D, 0x21, 0x01]);
+      for (final hLine in _wrapWords(headerTitle, w)) {
+        bytes.addAll(utf8.encode('$hLine\n'));
+      }
+    }
 
-    // RESET NORMAL, TETAP RATA TENGAH UNTUK CABANG/ALAMAT/TELP
+    // RESET NORMAL, TETAP RATA TENGAH + WORD-WRAP UNTUK CABANG/ALAMAT/TELP
     bytes.addAll([0x1D, 0x21, 0x00]); // Normal size
     bytes.addAll([0x1B, 0x45, 0x00]); // Bold OFF
-    if (showBranch) bytes.addAll(utf8.encode('$storeName\n'));
-    if (address.isNotEmpty) bytes.addAll(utf8.encode('$address\n'));
-    if (phone.isNotEmpty) bytes.addAll(utf8.encode('Telp: $phone\n'));
+    if (showBranch) {
+      for (final bLine in _wrapWords(storeName, w)) {
+        bytes.addAll(utf8.encode('$bLine\n'));
+      }
+    }
+    if (address.isNotEmpty) {
+      for (final aLine in _wrapWords(address, w)) {
+        bytes.addAll(utf8.encode('$aLine\n'));
+      }
+    }
+    if (phone.isNotEmpty) {
+      for (final pLine in _wrapWords('Telp: $phone', w)) {
+        bytes.addAll(utf8.encode('$pLine\n'));
+      }
+    }
 
     // BODY RATA KIRI
     bytes.addAll([0x1B, 0x61, 0x00]); // Left align
@@ -87,7 +172,9 @@ class PrinterService {
 
     for (final item in t.items) {
       final tag = item.orderType != null ? ' [${item.orderType == 'DINE_IN' ? 'DI' : 'TA'}]' : '';
-      body.writeln('${item.productName}$tag');
+      for (final iLine in _wrapWords('${item.productName}$tag', w)) {
+        body.writeln(iLine);
+      }
       body.writeln(_lr('${item.quantity}x ${_rp(item.price)}', _rp(item.subtotal), w));
     }
 
@@ -112,9 +199,11 @@ class PrinterService {
     payBuf.writeln(line);
     bytes.addAll(utf8.encode(payBuf.toString()));
 
-    // FOOTER RATA TENGAH
+    // FOOTER RATA TENGAH + WORD-WRAP PER KATA
     bytes.addAll([0x1B, 0x61, 0x01]);
-    bytes.addAll(utf8.encode('$footer\n'));
+    for (final fLine in _wrapWords(footer, w)) {
+      bytes.addAll(utf8.encode('$fLine\n'));
+    }
     bytes.addAll([0x1B, 0x61, 0x00]);
 
     bytes.addAll([0x0A, 0x0A, 0x0A]); // Feed 3 baris
@@ -149,17 +238,31 @@ class PrinterService {
 
     final businessName = store.businessName.trim();
     final storeName = (t.store['name']?.toString() ?? store.name).trim();
-    final headerTitle = businessName.isNotEmpty ? businessName : storeName;
+    final headerTitle = (businessName.isNotEmpty ? businessName : storeName).toUpperCase();
     final showBranch = storeName.isNotEmpty &&
         storeName.toLowerCase() != headerTitle.toLowerCase();
     final address = (t.store['address']?.toString() ?? store.address ?? '').trim();
     final phone = (t.store['phone']?.toString() ?? store.phone ?? '').trim();
     final footer = (t.store['receipt_footer']?.toString() ?? store.receiptFooter ?? 'Terima kasih telah berbelanja!').trim();
 
-    buf.writeln(_center(headerTitle.toUpperCase(), w));
-    if (showBranch) buf.writeln(_center(storeName, w));
-    if (address.isNotEmpty) buf.writeln(_center(address, w));
-    if (phone.isNotEmpty) buf.writeln(_center('Telp: $phone', w));
+    for (final hLine in _wrapWords(headerTitle, w)) {
+      buf.writeln(_center(hLine, w));
+    }
+    if (showBranch) {
+      for (final bLine in _wrapWords(storeName, w)) {
+        buf.writeln(_center(bLine, w));
+      }
+    }
+    if (address.isNotEmpty) {
+      for (final aLine in _wrapWords(address, w)) {
+        buf.writeln(_center(aLine, w));
+      }
+    }
+    if (phone.isNotEmpty) {
+      for (final pLine in _wrapWords('Telp: $phone', w)) {
+        buf.writeln(_center(pLine, w));
+      }
+    }
     buf.writeln(line);
     buf.writeln(_lr('Invoice', t.invoiceNumber, w));
     buf.writeln(_lr('Tanggal', t.createdAt, w));
@@ -171,7 +274,9 @@ class PrinterService {
 
     for (final item in t.items) {
       final tag = item.orderType != null ? ' [${item.orderType == 'DINE_IN' ? 'DI' : 'TA'}]' : '';
-      buf.writeln('${item.productName}$tag');
+      for (final iLine in _wrapWords('${item.productName}$tag', w)) {
+        buf.writeln(iLine);
+      }
       buf.writeln(_lr('${item.quantity}x ${_rp(item.price)}', _rp(item.subtotal), w));
     }
 
@@ -188,7 +293,9 @@ class PrinterService {
     buf.writeln(_lr('Dibayar', _rp(t.totalPaid), w));
     buf.writeln(_lr('Kembalian', _rp(t.changeAmount), w));
     buf.writeln(line);
-    buf.writeln(_center(footer, w));
+    for (final fLine in _wrapWords(footer, w)) {
+      buf.writeln(_center(fLine, w));
+    }
 
     return buf.toString();
   }
@@ -335,19 +442,19 @@ class PrinterService {
   static Future<Uint8List> buildTransactionPdf(StoreModel store, TransactionDetailModel t, String paperSize) async {
     final businessName = store.businessName.trim();
     final storeName = (t.store['name']?.toString() ?? store.name).trim();
-    final headerTitle = businessName.isNotEmpty ? businessName : storeName;
+    final headerTitle = (businessName.isNotEmpty ? businessName : storeName).toUpperCase();
     final showBranch = storeName.isNotEmpty &&
         storeName.toLowerCase() != headerTitle.toLowerCase();
     final address = (t.store['address']?.toString() ?? store.address ?? '').trim();
     final phone = (t.store['phone']?.toString() ?? store.phone ?? '').trim();
 
     final bodyLines = buildReceiptText(store, t, paperSize).split('\n');
-    // Hapus baris header teks biasa karena kita cetak ulang dengan ukuran besar & tebal di PDF
-    int skip = 1;
-    if (showBranch) skip++;
-    if (address.isNotEmpty) skip++;
-    if (phone.isNotEmpty) skip++;
-    final bodyOnly = bodyLines.length > skip ? bodyLines.sublist(skip).join('\n') : bodyLines.join('\n');
+    final firstSep = bodyLines.indexWhere((l) => l.startsWith('---'));
+    final bodyOnly = firstSep >= 0 ? bodyLines.sublist(firstSep).join('\n') : bodyLines.join('\n');
+
+    final double headerFontSize = headerTitle.length <= 16
+        ? 13
+        : (headerTitle.length <= 24 ? 10.5 : 9.5);
 
     final doc = pw.Document();
     final pageFormat = paperSize == '80' ? PdfPageFormat.roll80 : PdfPageFormat.roll57;
@@ -360,17 +467,35 @@ class PrinterService {
           children: [
             pw.Center(
               child: pw.Text(
-                headerTitle.toUpperCase(),
+                headerTitle,
                 textAlign: pw.TextAlign.center,
-                style: pw.TextStyle(font: pw.Font.courierBold(), fontSize: 13),
+                style: pw.TextStyle(font: pw.Font.courierBold(), fontSize: headerFontSize),
               ),
             ),
             if (showBranch)
-              pw.Center(child: pw.Text(storeName, style: pw.TextStyle(font: pw.Font.courier(), fontSize: 8.5))),
+              pw.Center(
+                child: pw.Text(
+                  storeName,
+                  textAlign: pw.TextAlign.center,
+                  style: pw.TextStyle(font: pw.Font.courier(), fontSize: 8.5),
+                ),
+              ),
             if (address.isNotEmpty)
-              pw.Center(child: pw.Text(address, style: pw.TextStyle(font: pw.Font.courier(), fontSize: 8))),
+              pw.Center(
+                child: pw.Text(
+                  address,
+                  textAlign: pw.TextAlign.center,
+                  style: pw.TextStyle(font: pw.Font.courier(), fontSize: 8),
+                ),
+              ),
             if (phone.isNotEmpty)
-              pw.Center(child: pw.Text('Telp: $phone', style: pw.TextStyle(font: pw.Font.courier(), fontSize: 8))),
+              pw.Center(
+                child: pw.Text(
+                  'Telp: $phone',
+                  textAlign: pw.TextAlign.center,
+                  style: pw.TextStyle(font: pw.Font.courier(), fontSize: 8),
+                ),
+              ),
             pw.SizedBox(height: 2),
             pw.Text(bodyOnly, style: pw.TextStyle(font: pw.Font.courier(), fontSize: 8.5)),
           ],
