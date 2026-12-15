@@ -1,7 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:pdf/pdf.dart';
-import 'package:pdf/widgets.dart' as pw;
-import 'package:printing/printing.dart';
+import '../core/services/printer_service.dart';
 import '../core/theme/tema.dart';
 import '../models/transaction_models.dart';
 import '../widgets/glass_card.dart';
@@ -119,42 +117,16 @@ class _DialogKonfirmasiPembayaranState extends State<DialogKonfirmasiPembayaran>
     if (p.qrisImageUrl == null || _printing) return;
     setState(() => _printing = true);
     try {
-      final img = await networkImage(p.qrisImageUrl!);
-      final doc = pw.Document();
-      doc.addPage(
-        pw.Page(
-          pageFormat: PdfPageFormat.roll57,
-          margin: const pw.EdgeInsets.all(8),
-          build: (_) => pw.Column(
-            crossAxisAlignment: pw.CrossAxisAlignment.center,
-            children: [
-              pw.Text(
-                p.label,
-                textAlign: pw.TextAlign.center,
-                style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10),
-              ),
-              pw.SizedBox(height: 4),
-              pw.Text(
-                'TAGIHAN: ${_rp(p.amount)}',
-                textAlign: pw.TextAlign.center,
-                style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 12),
-              ),
-              pw.SizedBox(height: 8),
-              pw.Center(child: pw.Image(img, width: 130, fit: pw.BoxFit.contain)),
-              pw.SizedBox(height: 6),
-              pw.Text(
-                'Scan QRIS di atas untuk membayar',
-                textAlign: pw.TextAlign.center,
-                style: const pw.TextStyle(fontSize: 8),
-              ),
-            ],
-          ),
-        ),
+      await PrinterService.printQrisImagePhysical(
+        label: p.label,
+        amount: p.amount,
+        qrisImageUrl: p.qrisImageUrl!,
       );
-      await Printing.layoutPdf(
-        name: 'QRIS_${p.amount.toStringAsFixed(0)}',
-        onLayout: (_) async => doc.save(),
-      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('QRIS berhasil dikirim ke printer!')),
+        );
+      }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

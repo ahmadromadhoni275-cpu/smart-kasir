@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -453,6 +454,161 @@ class PrinterService {
       bytes: _buildReceiptEscPosBytes(store, t, paperSize),
       jobName: 'Struk_${t.invoiceNumber}',
       pdfFallbackBuilder: () => buildTransactionPdf(store, t, paperSize),
+    );
+  }
+
+  /// Konversi gambar (PNG/JPG) dari URL menjadi byte raster ESC/POS (GS v 0)
+  static Future<List<int>> _imageUrlToEscPosRaster(String imageUrl, String paperSize) async {
+    final httpClient = HttpClient();
+    httpClient.connectionTimeout = const Duration(seconds: 8);
+    try {
+      final req = await httpClient.getUrl(Uri.parse(imageUrl));
+      final res = await req.close();
+      if (res.statusCode != 200) {
+        throw Exception('Gagal mengunduh gambar QRIS (HTTP ${res.statusCode}).');
+      }
+      final builder = BytesBuilder();
+      await for (final chunk in res) {
+        builder.add(chunk);
+      }
+      final rawBytes = builder.takeBytes();
+
+      final targetWidth = paperSize == '80' ? 448 : 320;
+      final codec = await ui.instantiateImageCodec(rawBytes, targetWidth: targetWidth);
+      final frame = await codec.getNextFrame();
+      final uiImage = frame.image;
+
+      try {
+        final byteData = await uiImage.toByteData(format: ui.ImageByteFormat.rawRgba);
+        if (byteData == null) {
+          throw Exception('Gagal membaca piksel gambar QRIS.');
+        }
+
+        final width = uiImage.width;
+        final height = uiImage.height;
+        final bytesPerRow = (width + 7) ~/ 8;
+        final rgba = byteData.buffer.asUint8List();
+
+        final raster = <int>[
+          0x1D, 0x76, 0x30, 0x00, // GS v 0 (Normal mode)
+          bytesPerRow & 0xFF,
+          (bytesPerRow >> 8) & 0xFF,
+          height & 0xFF,
+          (height >> 8) & 0xFF,
+        ];
+
+        for (int y = 0; y < height; y++) {
+          for (int xByte = 0; xByte < bytesPerRow; xByte++) {
+            int b = 0;
+            for (int bit = 0; bit < 8; bit++) {
+              final x = xByte * 8 + bit;
+              if (x < width) {
+                final idx = (y * width + x) * 4;
+                final r = rgba[idx];
+                final g = rgba[idx + 1];
+                final bl = rgba[idx + 2];
+                final a = rgba[idx + 3];
+                if (a >= 128) {
+                  final lum = (0.299 * r + 0.587 * g + 0.114 * bl);
+                  if (lum < 165) {
+                    b |= (1 << (7 - bit));
+                  }
+                }
+              }
+            }
+            raster.add(b);
+          }
+        }
+        return raster;
+      } finally {
+        uiImage.dispose();
+      }
+    } finally {
+      httpClient.close();
+    }
+  }
+
+  /// Cetak gambar QRIS + nominal langsung ke printer thermal aktif (Bluetooth/WiFi/LAN)
+  static Future<void> printQrisImagePhysical({
+    required String label,
+    required double amount,
+    required String qrisImageUrl,
+  }) async {
+    final cfg = await SettingsService.loadPrinterConfig();
+    final connection = cfg['connection']?.toString() ?? 'BLUETOOTH';
+    final paperSize = cfg['paper_size']?.toString() ?? '58';
+    final target = cfg['target']?.toString() ?? '';
+
+    if (connection == 'USB_OTG') {
+      final img = await networkImage(qrisImageUrl);
+      final doc = pw.Document();
+      doc.addPage(
+        pw.Page(
+          pageFormat: paperSize == '80' ? PdfPageFormat.roll80 : PdfPageFormat.roll57,
+          margin: const pw.EdgeInsets.all(8),
+          build: (_) => pw.Column(
+            crossAxisAlignment: pw.CrossAxisAlignment.center,
+            children: [
+              pw.Text(label, style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10)),
+              pw.SizedBox(height: 4),
+              pw.Text('TAGIHAN: ${_rp(amount)}', style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 12)),
+              pw.SizedBox(height: 8),
+              pw.Center(child: pw.Image(img, width: 130, fit: pw.BoxFit.contain)),
+              pw.SizedBox(height: 6),
+              pw.Text('Scan QRIS di atas untuk membayar', style: const pw.TextStyle(fontSize: 8)),
+            ],
+          ),
+        ),
+      );
+      await Printing.layoutPdf(name: 'QRIS_${amount.toStringAsFixed(0)}', onLayout: (_) async => doc.save());
+      return;
+    }
+
+    final raster = await _imageUrlToEscPosRaster(qrisImageUrl, paperSize);
+    final bytes = <int>[];
+    bytes.addAll([0x1B, 0x40]); // Init
+    bytes.addAll([0x1B, 0x61, 0x01]); // Center
+    bytes.addAll([0x1B, 0x45, 0x01]); // Bold ON
+    bytes.addAll(utf8.encode('$label\n'));
+    bytes.addAll([0x1D, 0x21, 0x01]); // Double height
+    bytes.addAll(utf8.encode('TAGIHAN: ${_rp(amount)}\n'));
+    bytes.addAll([0x1D, 0x21, 0x00, 0x1B, 0x45, 0x00]); // Normal
+    bytes.addAll(utf8.encode('\n'));
+    bytes.addAll(raster);
+    bytes.addAll(utf8.encode('\nScan QRIS di atas untuk membayar\n'));
+    bytes.addAll([0x1B, 0x61, 0x00]);
+    bytes.addAll([0x0A, 0x0A, 0x0A]);
+    bytes.addAll([0x1D, 0x56, 0x42, 0x00]);
+
+    if (connection == 'BLUETOOTH') {
+      if (target.isEmpty) {
+        throw Exception('Pilih perangkat printer Bluetooth terlebih dahulu di Pengaturan Printer.');
+      }
+      final connected = await PrintBluetoothThermal.connectionStatus;
+      if (!connected) {
+        final ok = await PrintBluetoothThermal.connect(macPrinterAddress: target);
+        if (!ok) {
+          throw Exception('Gagal terhubung ke printer Bluetooth ($target). Pastikan printer menyala.');
+        }
+      }
+      // Kirim bertahap per 512 byte agar buffer printer Bluetooth 58mm tidak penuh
+      const chunkSize = 512;
+      for (int i = 0; i < bytes.length; i += chunkSize) {
+        final end = (i + chunkSize > bytes.length) ? bytes.length : i + chunkSize;
+        final ok = await PrintBluetoothThermal.writeBytes(bytes.sublist(i, end));
+        if (!ok) throw Exception('Printer Bluetooth gagal mencetak gambar QRIS.');
+        await Future.delayed(const Duration(milliseconds: 20));
+      }
+      return;
+    }
+
+    // WIFI / LAN
+    await _sendRawBytes(
+      connection: connection,
+      target: target,
+      bytes: bytes,
+      jobName: 'QRIS_${amount.toStringAsFixed(0)}',
+      pdfFallbackBuilder: () => _buildSimpleTextPdf('$label\nTAGIHAN: ${_rp(amount)}', paperSize),
     );
   }
 
