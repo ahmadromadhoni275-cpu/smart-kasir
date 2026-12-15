@@ -457,7 +457,7 @@ class PrinterService {
     );
   }
 
-  /// Konversi gambar (PNG/JPG) dari URL menjadi byte raster ESC/POS (GS v 0)
+  /// Konversi gambar (PNG/JPG) dari URL menjadi byte raster ESC/POS (GS v 0) per strip 24 baris
   static Future<List<int>> _imageUrlToEscPosRaster(String imageUrl, String paperSize) async {
     final httpClient = HttpClient();
     httpClient.connectionTimeout = const Duration(seconds: 8);
@@ -467,61 +467,85 @@ class PrinterService {
       if (res.statusCode != 200) {
         throw Exception('Gagal mengunduh gambar QRIS (HTTP ${res.statusCode}).');
       }
-      final builder = BytesBuilder();
+      final builder = BytesBuilder(copy: false);
       await for (final chunk in res) {
         builder.add(chunk);
       }
       final rawBytes = builder.takeBytes();
 
-      final targetWidth = paperSize == '80' ? 448 : 320;
-      final codec = await ui.instantiateImageCodec(rawBytes, targetWidth: targetWidth);
+      final codec = await ui.instantiateImageCodec(rawBytes);
       final frame = await codec.getNextFrame();
-      final uiImage = frame.image;
+      final srcImg = frame.image;
+
+      // Lebar pasti kelipatan 8: 320px (58mm) / 448px (80mm) + quiet zone putih 12px di tiap sisi
+      final int canvasW = paperSize == '80' ? 448 : 320;
+      const int pad = 12;
+      final int innerW = canvasW - (pad * 2);
+      final int innerH = ((srcImg.height * innerW) / srcImg.width).round().clamp(64, 900);
+      final int canvasH = innerH + (pad * 2);
+
+      final recorder = ui.PictureRecorder();
+      final canvas = ui.Canvas(
+        recorder,
+        ui.Rect.fromLTWH(0, 0, canvasW.toDouble(), canvasH.toDouble()),
+      );
+      canvas.drawRect(
+        ui.Rect.fromLTWH(0, 0, canvasW.toDouble(), canvasH.toDouble()),
+        ui.Paint()..color = const ui.Color(0xFFFFFFFF),
+      );
+      canvas.drawImageRect(
+        srcImg,
+        ui.Rect.fromLTWH(0, 0, srcImg.width.toDouble(), srcImg.height.toDouble()),
+        ui.Rect.fromLTWH(pad.toDouble(), pad.toDouble(), innerW.toDouble(), innerH.toDouble()),
+        ui.Paint()..filterQuality = ui.FilterQuality.none,
+      );
+
+      final picture = recorder.endRecording();
+      final outImg = await picture.toImage(canvasW, canvasH);
+      srcImg.dispose();
 
       try {
-        final byteData = await uiImage.toByteData(format: ui.ImageByteFormat.rawRgba);
+        final byteData = await outImg.toByteData(format: ui.ImageByteFormat.rawRgba);
         if (byteData == null) {
           throw Exception('Gagal membaca piksel gambar QRIS.');
         }
 
-        final width = uiImage.width;
-        final height = uiImage.height;
-        final bytesPerRow = (width + 7) ~/ 8;
+        final int bytesPerRow = canvasW ~/ 8;
+        final int xL = bytesPerRow & 0xFF;
+        final int xH = (bytesPerRow >> 8) & 0xFF;
         final rgba = byteData.buffer.asUint8List();
 
-        final raster = <int>[
-          0x1D, 0x76, 0x30, 0x00, // GS v 0 (Normal mode)
-          bytesPerRow & 0xFF,
-          (bytesPerRow >> 8) & 0xFF,
-          height & 0xFF,
-          (height >> 8) & 0xFF,
-        ];
+        final raster = <int>[];
+        const int stripHeight = 24;
 
-        for (int y = 0; y < height; y++) {
-          for (int xByte = 0; xByte < bytesPerRow; xByte++) {
-            int b = 0;
-            for (int bit = 0; bit < 8; bit++) {
-              final x = xByte * 8 + bit;
-              if (x < width) {
-                final idx = (y * width + x) * 4;
-                final r = rgba[idx];
-                final g = rgba[idx + 1];
-                final bl = rgba[idx + 2];
-                final a = rgba[idx + 3];
-                if (a >= 128) {
-                  final lum = (0.299 * r + 0.587 * g + 0.114 * bl);
-                  if (lum < 165) {
-                    b |= (1 << (7 - bit));
-                  }
+        for (int startY = 0; startY < canvasH; startY += stripHeight) {
+          final int h = (startY + stripHeight > canvasH) ? (canvasH - startY) : stripHeight;
+          final int yL = h & 0xFF;
+          final int yH = (h >> 8) & 0xFF;
+
+          raster.addAll([0x1D, 0x76, 0x30, 0x00, xL, xH, yL, yH]);
+
+          for (int y = startY; y < startY + h; y++) {
+            for (int xByte = 0; xByte < bytesPerRow; xByte++) {
+              int b = 0;
+              for (int bit = 0; bit < 8; bit++) {
+                final int x = xByte * 8 + bit;
+                final int idx = (y * canvasW + x) * 4;
+                final int r = rgba[idx];
+                final int g = rgba[idx + 1];
+                final int bl = rgba[idx + 2];
+                final double lum = 0.299 * r + 0.587 * g + 0.114 * bl;
+                if (lum < 120) {
+                  b |= (1 << (7 - bit));
                 }
               }
+              raster.add(b);
             }
-            raster.add(b);
           }
         }
         return raster;
       } finally {
-        uiImage.dispose();
+        outImg.dispose();
       }
     } finally {
       httpClient.close();
@@ -591,14 +615,15 @@ class PrinterService {
           throw Exception('Gagal terhubung ke printer Bluetooth ($target). Pastikan printer menyala.');
         }
       }
-      // Kirim bertahap per 512 byte agar buffer printer Bluetooth 58mm tidak penuh
-      const chunkSize = 512;
+      // Kirim bertahap per 128 byte + jeda 35ms agar buffer printer Bluetooth 58mm tidak penuh
+      const chunkSize = 128;
       for (int i = 0; i < bytes.length; i += chunkSize) {
         final end = (i + chunkSize > bytes.length) ? bytes.length : i + chunkSize;
         final ok = await PrintBluetoothThermal.writeBytes(bytes.sublist(i, end));
         if (!ok) throw Exception('Printer Bluetooth gagal mencetak gambar QRIS.');
-        await Future.delayed(const Duration(milliseconds: 20));
+        await Future.delayed(const Duration(milliseconds: 35));
       }
+      await Future.delayed(const Duration(milliseconds: 200));
       return;
     }
 
