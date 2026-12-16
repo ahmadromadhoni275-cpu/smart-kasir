@@ -517,29 +517,78 @@ class PrinterService {
     }
   }
 
-  /// Perintah Native QR ESC/POS (GS ( k, Model 2) — 100% tajam & cepat
-  static List<int> _buildNativeEscPosQr(String payload, String paperSize) {
-    final data = utf8.encode(payload);
-    final int len = data.length;
+  /// Render teks QRIS menjadi QR hitam-putih murni lalu ubah ke strip ESC/POS (GS v 0).
+  /// Kompatibel dengan semua printer thermal 58mm/80mm (anti "2BFQR CREAT ERR!").
+  static Future<List<int>> _qrPayloadToEscPosRaster(String payload, String paperSize) async {
+    final int size = paperSize == '80' ? 448 : 320;
+    const double pad = 16.0;
+    final double qrSize = size - (pad * 2);
 
-    final int moduleSize = paperSize == '80'
-        ? (len <= 200 ? 8 : 7)
-        : (len <= 160 ? 6 : (len <= 260 ? 5 : 4));
+    final doc = pw.Document();
+    doc.addPage(
+      pw.Page(
+        pageFormat: PdfPageFormat(size.toDouble(), size.toDouble()),
+        margin: pw.EdgeInsets.zero,
+        build: (_) => pw.Container(
+          width: size.toDouble(),
+          height: size.toDouble(),
+          color: PdfColors.white,
+          padding: const pw.EdgeInsets.all(pad),
+          child: pw.Center(
+            child: pw.BarcodeWidget(
+              barcode: pw.Barcode.qrCode(),
+              data: payload,
+              width: qrSize,
+              height: qrSize,
+              drawText: false,
+            ),
+          ),
+        ),
+      ),
+    );
 
-    final int ecLevel = len > 220 ? 0x30 : 0x31;
+    final pdfBytes = await doc.save();
+    final rasterPage = await Printing.raster(pdfBytes, pages: const [0], dpi: 72.0).first;
+    final int w = rasterPage.width;
+    final int hTotal = rasterPage.height;
+    final Uint8List rgba = rasterPage.pixels;
 
-    final int storeLen = len + 3;
-    final int pL = storeLen & 0xFF;
-    final int pH = (storeLen >> 8) & 0xFF;
+    final int bytesPerRow = (w + 7) ~/ 8;
+    final int xL = bytesPerRow & 0xFF;
+    final int xH = (bytesPerRow >> 8) & 0xFF;
 
-    return <int>[
-      0x1D, 0x28, 0x6B, 0x04, 0x00, 0x31, 0x41, 0x32, 0x00,
-      0x1D, 0x28, 0x6B, 0x03, 0x00, 0x31, 0x43, moduleSize,
-      0x1D, 0x28, 0x6B, 0x03, 0x00, 0x31, 0x45, ecLevel,
-      0x1D, 0x28, 0x6B, pL, pH, 0x31, 0x50, 0x30,
-      ...data,
-      0x1D, 0x28, 0x6B, 0x03, 0x00, 0x31, 0x51, 0x30,
-    ];
+    final raster = <int>[];
+    const int stripHeight = 24;
+
+    for (int startY = 0; startY < hTotal; startY += stripHeight) {
+      final int h = (startY + stripHeight > hTotal) ? (hTotal - startY) : stripHeight;
+      final int yL = h & 0xFF;
+      final int yH = (h >> 8) & 0xFF;
+
+      raster.addAll([0x1D, 0x76, 0x30, 0x00, xL, xH, yL, yH]);
+
+      for (int y = startY; y < startY + h; y++) {
+        for (int xByte = 0; xByte < bytesPerRow; xByte++) {
+          int b = 0;
+          for (int bit = 0; bit < 8; bit++) {
+            final int x = xByte * 8 + bit;
+            if (x < w) {
+              final int idx = (y * w + x) * 4;
+              final int r = rgba[idx];
+              final int g = rgba[idx + 1];
+              final int bl = rgba[idx + 2];
+              final double lum = 0.299 * r + 0.587 * g + 0.114 * bl;
+              if (lum < 128) {
+                b |= (1 << (7 - bit));
+              }
+            }
+          }
+          raster.add(b);
+        }
+      }
+    }
+
+    return raster;
   }
 
   /// Fallback raster tajam per strip 24 baris jika gambar bukan QR standar
@@ -619,7 +668,7 @@ class PrinterService {
     }
   }
 
-  /// Cetak QRIS + nominal langsung ke printer thermal aktif (otomatis Native QR ESC/POS)
+  /// Cetak QRIS + nominal langsung ke printer thermal aktif (QR hitam-putih murni anti CREAT ERR)
   static Future<void> printQrisImagePhysical({
     required String label,
     required double amount,
@@ -669,7 +718,7 @@ class PrinterService {
     }
 
     final List<int> qrEscPos = qrPayload != null
-        ? _buildNativeEscPosQr(qrPayload, paperSize)
+        ? await _qrPayloadToEscPosRaster(qrPayload, paperSize)
         : await _rawBytesToEscPosRaster(rawBytes, paperSize);
 
     final bytes = <int>[];
