@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../core/services/printer_service.dart';
 import '../core/theme/tema.dart';
 import '../models/transaction_models.dart';
@@ -138,6 +139,43 @@ class _DialogKonfirmasiPembayaranState extends State<DialogKonfirmasiPembayaran>
     }
   }
 
+  Future<void> _printTransferInfo(PaymentEntry p) async {
+    if (_printing) return;
+    setState(() => _printing = true);
+    try {
+      await PrinterService.printTransferInfoPhysical(
+        label: p.label,
+        amount: p.amount,
+        accountInfo: p.accountInfo,
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Info pembayaran berhasil dikirim ke printer!')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Gagal mencetak info pembayaran: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _printing = false);
+    }
+  }
+
+  Future<void> _copyAccountInfo(PaymentEntry p) async {
+    final text = (p.accountInfo != null && p.accountInfo!.trim().isNotEmpty)
+        ? '${p.label}\nTagihan: ${_rp(p.amount)}\n${p.accountInfo!.trim()}'
+        : '${p.label} - Tagihan: ${_rp(p.amount)}';
+    await Clipboard.setData(ClipboardData(text: text));
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Info rekening/E-Wallet disalin ke clipboard!')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final nonCashList = widget.payments.where((p) => p.method != 'CASH').toList();
@@ -160,80 +198,122 @@ class _DialogKonfirmasiPembayaranState extends State<DialogKonfirmasiPembayaran>
                 style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
               ),
               const SizedBox(height: 12),
-              ...nonCashList.map((p) => Container(
-                    margin: const EdgeInsets.only(bottom: 10),
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: AppColors.glassBorder),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      children: [
-                        Text(
-                          p.label,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.textPrimary),
+              ...nonCashList.map((p) {
+                final hasQr = p.qrisImageUrl != null && p.qrisImageUrl!.trim().isNotEmpty;
+                final hasInfo = p.accountInfo != null && p.accountInfo!.trim().isNotEmpty;
+
+                return Container(
+                  margin: const EdgeInsets.only(bottom: 10),
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: AppColors.glassBorder),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Text(
+                        p.label,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.textPrimary),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        _rp(p.amount),
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontSize: 22,
+                          fontWeight: FontWeight.w900,
+                          color: AppColors.smartBlue,
                         ),
-                        const SizedBox(height: 2),
-                        Text(
-                          _rp(p.amount),
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            fontSize: 22,
-                            fontWeight: FontWeight.w900,
-                            color: AppColors.smartBlue,
+                      ),
+                      if (hasInfo) ...[
+                        const SizedBox(height: 8),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF0F7FF),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: const Color(0xFFBFDBFE)),
                           ),
-                        ),
-                        if (p.accountInfo != null) ...[
-                          const SizedBox(height: 4),
-                          Text(
-                            p.accountInfo!,
+                          child: SelectableText(
+                            p.accountInfo!.trim(),
                             textAlign: TextAlign.center,
-                            style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
-                          ),
-                        ],
-                        if (p.qrisImageUrl != null) ...[
-                          const SizedBox(height: 12),
-                          GestureDetector(
-                            onTap: () => _openFullScreenQr(p),
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(14),
-                              child: Image.network(
-                                p.qrisImageUrl!,
-                                height: 250,
-                                width: double.infinity,
-                                fit: BoxFit.contain,
-                              ),
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.textPrimary,
+                              height: 1.35,
                             ),
                           ),
-                          const SizedBox(height: 10),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: OutlinedButton.icon(
-                                  style: OutlinedButton.styleFrom(minimumSize: const Size(0, 38)),
-                                  onPressed: () => _openFullScreenQr(p),
-                                  icon: const Icon(Icons.fullscreen_rounded, size: 18),
-                                  label: const Text('Perbesar'),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: OutlinedButton.icon(
-                                  style: OutlinedButton.styleFrom(minimumSize: const Size(0, 38)),
-                                  onPressed: _printing ? null : () => _printQrPayment(p),
-                                  icon: const Icon(Icons.print_rounded, size: 18),
-                                  label: Text(_printing ? 'Mencetak...' : 'Cetak QR'),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
+                        ),
                       ],
-                    ),
-                  )),
+                      if (hasQr) ...[
+                        const SizedBox(height: 12),
+                        GestureDetector(
+                          onTap: () => _openFullScreenQr(p),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(14),
+                            child: Image.network(
+                              p.qrisImageUrl!,
+                              height: 250,
+                              width: double.infinity,
+                              fit: BoxFit.contain,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(minimumSize: const Size(0, 38)),
+                                onPressed: () => _openFullScreenQr(p),
+                                icon: const Icon(Icons.fullscreen_rounded, size: 18),
+                                label: const Text('Perbesar'),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(minimumSize: const Size(0, 38)),
+                                onPressed: _printing ? null : () => _printQrPayment(p),
+                                icon: const Icon(Icons.print_rounded, size: 18),
+                                label: Text(_printing ? 'Mencetak...' : 'Cetak QR'),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ] else ...[
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(minimumSize: const Size(0, 38)),
+                                onPressed: () => _copyAccountInfo(p),
+                                icon: const Icon(Icons.copy_rounded, size: 17),
+                                label: const Text('Salin Info'),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(minimumSize: const Size(0, 38)),
+                                onPressed: _printing ? null : () => _printTransferInfo(p),
+                                icon: const Icon(Icons.print_rounded, size: 18),
+                                label: Text(_printing ? 'Mencetak...' : 'Cetak Info'),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ],
+                  ),
+                );
+              }),
               CheckboxListTile(
                 contentPadding: EdgeInsets.zero,
                 value: _verified,
