@@ -1,5 +1,7 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:share_plus/share_plus.dart';
 import '../core/network/dio_client.dart';
 import '../core/services/referral_service.dart';
@@ -16,6 +18,7 @@ class HalamanReferral extends StatefulWidget {
 
 class _HalamanReferralState extends State<HalamanReferral> {
   final _service = ReferralService();
+  final _picker = ImagePicker();
   dynamic _data;
   bool _loading = true;
   String? _error;
@@ -64,10 +67,10 @@ class _HalamanReferralState extends State<HalamanReferral> {
     }
   }
 
-  void _copyCode(String code) {
-    Clipboard.setData(ClipboardData(text: code));
+  void _copyText(String text, String label) {
+    Clipboard.setData(ClipboardData(text: text));
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Kode referral "$code" berhasil disalin')),
+      SnackBar(content: Text('$label berhasil disalin')),
     );
   }
 
@@ -124,6 +127,7 @@ class _HalamanReferralState extends State<HalamanReferral> {
           ),
           actions: [
             TextButton(
+              style: TextButton.styleFrom(minimumSize: const Size(0, 40)),
               onPressed: () => Navigator.pop(ctx, false),
               child: const Text('Batal'),
             ),
@@ -195,6 +199,345 @@ class _HalamanReferralState extends State<HalamanReferral> {
     }
   }
 
+  Future<void> _openConfirmDeliveredDialog(int claimId, String rewardName) async {
+    int rating = 5;
+    final reviewCtrl = TextEditingController();
+    String? photoPath;
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: Text('Konfirmasi Terima ($rewardName)'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'Beri rating & ulasan singkat setelah paket hadiah Anda sampai:',
+                  style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: List.generate(5, (i) {
+                    final star = i + 1;
+                    return IconButton(
+                      onPressed: () => setDlg(() => rating = star),
+                      icon: Icon(
+                        star <= rating ? Icons.star_rounded : Icons.star_border_rounded,
+                        color: const Color(0xFFF59E0B),
+                        size: 32,
+                      ),
+                    );
+                  }),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: reviewCtrl,
+                  maxLines: 3,
+                  decoration: const InputDecoration(
+                    labelText: 'Ulasan Hadiah (Opsional)',
+                    hintText: 'Contoh: Paket rapi, kaosnya nyaman dipakai!',
+                  ),
+                ),
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(minimumSize: const Size(0, 40)),
+                  onPressed: () async {
+                    final picked = await _picker.pickImage(
+                      source: ImageSource.gallery,
+                      imageQuality: 80,
+                    );
+                    if (picked != null) {
+                      setDlg(() => photoPath = picked.path);
+                    }
+                  },
+                  icon: const Icon(Icons.photo_camera_rounded, size: 18),
+                  label: Text(photoPath == null ? 'Upload Foto Hadiah (Opsional)' : 'Ganti Foto Hadiah'),
+                ),
+                if (photoPath != null) ...[
+                  const SizedBox(height: 8),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: Image.file(File(photoPath!), height: 110, fit: BoxFit.cover),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              style: TextButton.styleFrom(minimumSize: const Size(0, 40)),
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Batal'),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                minimumSize: const Size(0, 40),
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                backgroundColor: AppColors.primaryEmerald,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Paket Diterima'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (ok != true || !mounted) return;
+
+    PopupNotifikasi.showLoading(context, title: 'Menyimpan Konfirmasi...');
+    try {
+      final res = await _service.confirmDelivered(
+        claimId: claimId,
+        rating: rating,
+        reviewText: reviewCtrl.text.trim(),
+        reviewPhotoPath: photoPath,
+      );
+      if (!mounted) return;
+      PopupNotifikasi.close(context);
+      PopupNotifikasi.show(
+        context,
+        type: NotificationType.success,
+        title: 'Paket Diterima',
+        message: res?['message']?.toString() ?? 'Konfirmasi penerimaan berhasil disimpan.',
+      );
+      _loadData();
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      PopupNotifikasi.close(context);
+      PopupNotifikasi.show(
+        context,
+        type: NotificationType.error,
+        title: 'Gagal',
+        message: e.message,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      PopupNotifikasi.close(context);
+      PopupNotifikasi.show(
+        context,
+        type: NotificationType.error,
+        title: 'Gagal',
+        message: '$e',
+      );
+    }
+  }
+
+  Future<void> _openShareBonusDialog(
+    int claimId,
+    String rewardName,
+    Map<String, dynamic> socialConfig,
+  ) async {
+    final photoDays = _toInt(socialConfig['photo_bonus_days'], 3);
+    final videoDays = _toInt(socialConfig['video_bonus_days'], 7);
+    final caption = socialConfig['review_caption_template']?.toString() ?? '';
+    final ig = socialConfig['instagram']?.toString() ?? '';
+    final tiktok = socialConfig['tiktok']?.toString() ?? '';
+    final fb = socialConfig['facebook']?.toString() ?? '';
+    final yt = socialConfig['youtube']?.toString() ?? '';
+
+    String shareType = 'PHOTO';
+    String? proofImagePath;
+    final videoUrlCtrl = TextEditingController();
+    String? localErr;
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: Text('Klaim Bonus Share ($rewardName)'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: AppColors.smartBlue.withAlpha(18),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: AppColors.smartBlue.withAlpha(60)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Akun Resmi Smart Kasir (Tag saat posting):',
+                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: AppColors.smartBlue),
+                      ),
+                      const SizedBox(height: 4),
+                      if (ig.isNotEmpty) Text('• Instagram: $ig', style: const TextStyle(fontSize: 11)),
+                      if (tiktok.isNotEmpty) Text('• TikTok: $tiktok', style: const TextStyle(fontSize: 11)),
+                      if (fb.isNotEmpty) Text('• Facebook: $fb', style: const TextStyle(fontSize: 11)),
+                      if (yt.isNotEmpty) Text('• YouTube: $yt', style: const TextStyle(fontSize: 11)),
+                      if (caption.isNotEmpty) ...[
+                        const SizedBox(height: 6),
+                        OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size(0, 34),
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          ),
+                          onPressed: () => _copyText(caption, 'Template caption'),
+                          icon: const Icon(Icons.copy_rounded, size: 15),
+                          label: const Text('Salin Template Caption', style: TextStyle(fontSize: 11)),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                const Text(
+                  'Pilih Jenis Bukti Share:',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 6),
+                RadioListTile<String>(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  value: 'PHOTO',
+                  groupValue: shareType,
+                  title: Text('Share Foto (+$photoDays Hari)', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+                  subtitle: const Text('Foto hadiah & penerima di sosmed', style: TextStyle(fontSize: 11)),
+                  onChanged: (v) => setDlg(() {
+                    shareType = v ?? 'PHOTO';
+                    localErr = null;
+                  }),
+                ),
+                RadioListTile<String>(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  value: 'VIDEO',
+                  groupValue: shareType,
+                  title: Text('Share Foto + Link Video (+$videoDays Hari)', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+                  subtitle: const Text('Wajib tempel link video TikTok / IG / FB / YouTube', style: TextStyle(fontSize: 11)),
+                  onChanged: (v) => setDlg(() {
+                    shareType = v ?? 'VIDEO';
+                    localErr = null;
+                  }),
+                ),
+                if (shareType == 'VIDEO') ...[
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: videoUrlCtrl,
+                    keyboardType: TextInputType.url,
+                    decoration: const InputDecoration(
+                      labelText: 'Link Postingan Video *',
+                      hintText: 'https://www.tiktok.com/... atau https://instagram.com/...',
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(minimumSize: const Size(0, 40)),
+                  onPressed: () async {
+                    final picked = await _picker.pickImage(
+                      source: ImageSource.gallery,
+                      imageQuality: 80,
+                    );
+                    if (picked != null) {
+                      setDlg(() {
+                        proofImagePath = picked.path;
+                        localErr = null;
+                      });
+                    }
+                  },
+                  icon: const Icon(Icons.upload_rounded, size: 18),
+                  label: Text(proofImagePath == null ? 'Upload Screenshot Bukti *' : 'Ganti Screenshot Bukti'),
+                ),
+                if (proofImagePath != null) ...[
+                  const SizedBox(height: 8),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: Image.file(File(proofImagePath!), height: 110, fit: BoxFit.cover),
+                  ),
+                ],
+                if (localErr != null) ...[
+                  const SizedBox(height: 8),
+                  Text(localErr!, style: const TextStyle(fontSize: 11, color: AppColors.error, fontWeight: FontWeight.w700)),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              style: TextButton.styleFrom(minimumSize: const Size(0, 40)),
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Batal'),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                minimumSize: const Size(0, 40),
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                backgroundColor: AppColors.smartBlue,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+              onPressed: () {
+                if (proofImagePath == null) {
+                  setDlg(() => localErr = 'Upload screenshot bukti share terlebih dahulu.');
+                  return;
+                }
+                if (shareType == 'VIDEO' && !videoUrlCtrl.text.trim().startsWith('http')) {
+                  setDlg(() => localErr = 'Masukkan link video yang valid (diawali https://).');
+                  return;
+                }
+                Navigator.pop(ctx, true);
+              },
+              child: const Text('Kirim Bukti'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (ok != true || proofImagePath == null || !mounted) return;
+
+    PopupNotifikasi.showLoading(context, title: 'Mengirim Bukti Share...');
+    try {
+      final res = await _service.submitShareReview(
+        claimId: claimId,
+        shareType: shareType,
+        proofImagePath: proofImagePath!,
+        videoUrl: shareType == 'VIDEO' ? videoUrlCtrl.text.trim() : null,
+      );
+      if (!mounted) return;
+      PopupNotifikasi.close(context);
+      PopupNotifikasi.show(
+        context,
+        type: NotificationType.success,
+        title: 'Bukti Terkirim',
+        message: res?['message']?.toString() ?? 'Bukti share sedang diverifikasi Admin.',
+      );
+      _loadData();
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      PopupNotifikasi.close(context);
+      PopupNotifikasi.show(
+        context,
+        type: NotificationType.error,
+        title: 'Gagal Mengirim',
+        message: e.message,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      PopupNotifikasi.close(context);
+      PopupNotifikasi.show(
+        context,
+        type: NotificationType.error,
+        title: 'Gagal Mengirim',
+        message: '$e',
+      );
+    }
+  }
+
   String _rewardTypeLabel(Map<String, dynamic> rw) {
     final type = rw['reward_type']?.toString() ?? '';
     if (type == 'SUBSCRIPTION_DAYS') {
@@ -207,6 +550,26 @@ class _HalamanReferralState extends State<HalamanReferral> {
       return 'Hadiah Fisik (Dikirim ke Alamat)';
     }
     return 'Benefit Khusus';
+  }
+
+  String _statusBadgeText(String claimStatus, bool isPhysical, String shipmentStatus) {
+    if (isPhysical) {
+      if (shipmentStatus == 'DELIVERED' || claimStatus == 'COMPLETED') return 'Diterima';
+      if (claimStatus == 'SHIPPED' || shipmentStatus == 'SHIPPED') return 'Sedang Dikirim';
+      if (claimStatus == 'PROCESSING') return 'Diproses';
+    }
+    switch (claimStatus) {
+      case 'COMPLETED':
+        return 'Selesai';
+      case 'PENDING':
+        return 'Menunggu';
+      case 'PROCESSING':
+        return 'Diproses';
+      case 'REJECTED':
+        return 'Ditolak';
+      default:
+        return claimStatus;
+    }
   }
 
   @override
@@ -243,6 +606,9 @@ class _HalamanReferralState extends State<HalamanReferral> {
       final root = _toMap(_data);
       final code = root['referral_code']?.toString() ?? '-';
       final shareText = root['share_text']?.toString() ?? code;
+      final socialConfig = _toMap(root['social_config']);
+      final photoDays = _toInt(socialConfig['photo_bonus_days'], 3);
+      final videoDays = _toInt(socialConfig['video_bonus_days'], 7);
       final program = root['program'] is Map ? _toMap(root['program']) : null;
       final stats = _toMap(root['stats']);
       final totalInvited = _toInt(stats['total_invited']);
@@ -322,7 +688,7 @@ class _HalamanReferralState extends State<HalamanReferral> {
                         IconButton(
                           tooltip: 'Salin Kode',
                           icon: const Icon(Icons.copy_rounded, color: AppColors.smartBlue),
-                          onPressed: () => _copyCode(code),
+                          onPressed: () => _copyText(code, 'Kode referral "$code"'),
                         ),
                       ],
                     ),
@@ -332,7 +698,8 @@ class _HalamanReferralState extends State<HalamanReferral> {
                     children: [
                       Expanded(
                         child: OutlinedButton.icon(
-                          onPressed: () => _copyCode(code),
+                          style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)),
+                          onPressed: () => _copyText(code, 'Kode referral "$code"'),
                           icon: const Icon(Icons.copy_rounded, size: 18),
                           label: const Text('Salin Kode'),
                         ),
@@ -365,7 +732,7 @@ class _HalamanReferralState extends State<HalamanReferral> {
             ),
             const SizedBox(height: 16),
 
-            // Daftar Target & Benefit (Dinamis dari Superadmin)
+            // Daftar Target & Benefit
             const Text(
               'Target & Benefit Referral',
               style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900, color: AppColors.textPrimary),
@@ -436,9 +803,19 @@ class _HalamanReferralState extends State<HalamanReferral> {
                         ...rewards.map((rawRw) {
                           final rw = _toMap(rawRw);
                           final claim = rw['claim'] is Map ? _toMap(rw['claim']) : null;
+                          final isPhysical = rw['reward_type']?.toString() == 'PHYSICAL_GIFT';
                           final canClaim = rw['can_claim'] == true;
-                          final claimStatus = claim?['status']?.toString();
+                          final claimId = _toInt(claim?['claim_id']);
+                          final claimStatus = claim?['status']?.toString() ?? '';
+                          final shipmentStatus = claim?['shipment_status']?.toString() ?? '';
                           final tracking = claim?['tracking_number']?.toString() ?? '';
+                          final shareStatus = claim?['share_status']?.toString() ?? '';
+                          final shareBonusDays = _toInt(claim?['share_bonus_days']);
+                          final shareAdminNote = claim?['share_admin_note']?.toString() ?? '';
+                          final isShipped = isPhysical &&
+                              tracking.isNotEmpty &&
+                              shipmentStatus != 'DELIVERED';
+                          final isDelivered = isPhysical && shipmentStatus == 'DELIVERED';
 
                           return Container(
                             margin: const EdgeInsets.only(bottom: 8),
@@ -448,72 +825,218 @@ class _HalamanReferralState extends State<HalamanReferral> {
                               borderRadius: BorderRadius.circular(14),
                               border: Border.all(color: AppColors.glassBorder),
                             ),
-                            child: Row(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Icon(
-                                  rw['reward_type']?.toString() == 'PHYSICAL_GIFT'
-                                      ? Icons.redeem_rounded
-                                      : Icons.workspace_premium_rounded,
-                                  color: AppColors.smartBlue,
+                                Row(
+                                  children: [
+                                    Icon(
+                                      isPhysical ? Icons.redeem_rounded : Icons.workspace_premium_rounded,
+                                      color: AppColors.smartBlue,
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            rw['reward_name']?.toString() ?? '-',
+                                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                                          ),
+                                          Text(
+                                            _rewardTypeLabel(rw),
+                                            style: const TextStyle(
+                                              fontSize: 11,
+                                              color: AppColors.primaryEmerald,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                          if ((rw['reward_description']?.toString() ?? '').isNotEmpty)
+                                            Text(
+                                              rw['reward_description'].toString(),
+                                              style: const TextStyle(fontSize: 11, color: AppColors.textSecondary),
+                                            ),
+                                          if (tracking.isNotEmpty)
+                                            InkWell(
+                                              onTap: () => _copyText(tracking, 'No. resi $tracking'),
+                                              child: Text(
+                                                'Resi (${claim?['courier'] ?? '-'}): $tracking  (ketuk untuk salin)',
+                                                style: const TextStyle(
+                                                  fontSize: 11,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: AppColors.smartBlue,
+                                                ),
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    if (canClaim)
+                                      ElevatedButton(
+                                        style: ElevatedButton.styleFrom(
+                                          minimumSize: const Size(0, 36),
+                                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                                          backgroundColor: AppColors.smartBlue,
+                                          foregroundColor: Colors.white,
+                                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                        ),
+                                        onPressed: () => _claimReward(rw),
+                                        child: const Text('Klaim', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                                      )
+                                    else if (claimStatus.isNotEmpty)
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                        decoration: BoxDecoration(
+                                          color: isShipped
+                                              ? AppColors.smartBlue.withAlpha(24)
+                                              : isDelivered
+                                                  ? AppColors.successBackground
+                                                  : AppColors.lightGray,
+                                          borderRadius: BorderRadius.circular(12),
+                                        ),
+                                        child: Text(
+                                          _statusBadgeText(claimStatus, isPhysical, shipmentStatus),
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w800,
+                                            color: isShipped
+                                                ? AppColors.smartBlue
+                                                : isDelivered
+                                                    ? AppColors.primaryEmerald
+                                                    : AppColors.textPrimary,
+                                          ),
+                                        ),
+                                      )
+                                    else
+                                      const Icon(Icons.lock_outline_rounded, size: 18, color: AppColors.textSecondary),
+                                  ],
                                 ),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        rw['reward_name']?.toString() ?? '-',
-                                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+
+                                // Tombol Konfirmasi Paket Diterima (saat sedang dikirim)
+                                if (isShipped && claimId > 0) ...[
+                                  const SizedBox(height: 10),
+                                  SizedBox(
+                                    width: double.infinity,
+                                    child: ElevatedButton.icon(
+                                      style: ElevatedButton.styleFrom(
+                                        minimumSize: const Size(0, 38),
+                                        backgroundColor: AppColors.primaryEmerald,
+                                        foregroundColor: Colors.white,
+                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                                       ),
-                                      Text(
-                                        _rewardTypeLabel(rw),
-                                        style: const TextStyle(fontSize: 11, color: AppColors.primaryEmerald, fontWeight: FontWeight.w700),
+                                      onPressed: () => _openConfirmDeliveredDialog(
+                                        claimId,
+                                        rw['reward_name']?.toString() ?? 'Hadiah',
                                       ),
-                                      if ((rw['reward_description']?.toString() ?? '').isNotEmpty)
-                                        Text(
-                                          rw['reward_description'].toString(),
-                                          style: const TextStyle(fontSize: 11, color: AppColors.textSecondary),
-                                        ),
-                                      if (tracking.isNotEmpty)
-                                        Text(
-                                          'Resi (${claim?['courier'] ?? '-'}): $tracking',
-                                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.smartBlue),
-                                        ),
-                                    ],
+                                      icon: const Icon(Icons.inventory_2_rounded, size: 17),
+                                      label: const Text(
+                                        'Konfirmasi Paket Diterima & Beri Review',
+                                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                                      ),
+                                    ),
                                   ),
-                                ),
-                                const SizedBox(width: 8),
-                                if (canClaim)
-                                  ElevatedButton(
-                                    style: ElevatedButton.styleFrom(
-                                      minimumSize: const Size(0, 36),
-                                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                                      backgroundColor: AppColors.smartBlue,
-                                      foregroundColor: Colors.white,
-                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                                    ),
-                                    onPressed: () => _claimReward(rw),
-                                    child: const Text('Klaim', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
-                                  )
-                                else if (claimStatus != null && claimStatus.isNotEmpty)
+                                ],
+
+                                // Kotak Bonus Share Media Sosial (setelah paket diterima)
+                                if (isDelivered && claimId > 0) ...[
+                                  const SizedBox(height: 10),
                                   Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                    width: double.infinity,
+                                    padding: const EdgeInsets.all(10),
                                     decoration: BoxDecoration(
-                                      color: AppColors.lightGray,
+                                      color: shareStatus == 'APPROVED'
+                                          ? AppColors.successBackground
+                                          : AppColors.smartBlue.withAlpha(16),
                                       borderRadius: BorderRadius.circular(12),
+                                      border: Border.all(
+                                        color: shareStatus == 'APPROVED'
+                                            ? AppColors.primaryEmerald.withAlpha(90)
+                                            : AppColors.smartBlue.withAlpha(65),
+                                      ),
                                     ),
-                                    child: Text(
-                                      claimStatus == 'COMPLETED'
-                                          ? 'Selesai'
-                                          : claimStatus == 'PENDING'
-                                              ? 'Menunggu'
-                                              : claimStatus,
-                                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800),
-                                    ),
-                                  )
-                                else
-                                  const Icon(Icons.lock_outline_rounded, size: 18, color: AppColors.textSecondary),
+                                    child: shareStatus == 'APPROVED'
+                                        ? Row(
+                                            children: [
+                                              const Icon(Icons.verified_rounded, size: 18, color: AppColors.primaryEmerald),
+                                              const SizedBox(width: 8),
+                                              Expanded(
+                                                child: Text(
+                                                  'Bonus Share Review Cair (+$shareBonusDays Hari Masa Aktif)',
+                                                  style: const TextStyle(
+                                                    fontSize: 12,
+                                                    fontWeight: FontWeight.w800,
+                                                    color: AppColors.primaryEmerald,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          )
+                                        : shareStatus == 'PENDING'
+                                            ? const Row(
+                                                children: [
+                                                  Icon(Icons.hourglass_top_rounded, size: 18, color: AppColors.warning),
+                                                  SizedBox(width: 8),
+                                                  Expanded(
+                                                    child: Text(
+                                                      'Bukti share media sosial sedang diverifikasi Admin.',
+                                                      style: TextStyle(
+                                                        fontSize: 12,
+                                                        fontWeight: FontWeight.w700,
+                                                        color: AppColors.textPrimary,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ],
+                                              )
+                                            : Column(
+                                                crossAxisAlignment: CrossAxisAlignment.start,
+                                                children: [
+                                                  Text(
+                                                    'Bonus Masa Aktif! Share foto (+$photoDays hari) atau foto + link video (+$videoDays hari) di sosmed.',
+                                                    style: const TextStyle(
+                                                      fontSize: 11.5,
+                                                      fontWeight: FontWeight.w700,
+                                                      color: AppColors.textPrimary,
+                                                    ),
+                                                  ),
+                                                  if (shareStatus == 'REJECTED' && shareAdminNote.isNotEmpty) ...[
+                                                    const SizedBox(height: 4),
+                                                    Text(
+                                                      'Ditolak sebelumnya: $shareAdminNote',
+                                                      style: const TextStyle(
+                                                        fontSize: 11,
+                                                        color: AppColors.error,
+                                                        fontWeight: FontWeight.w700,
+                                                      ),
+                                                    ),
+                                                  ],
+                                                  const SizedBox(height: 8),
+                                                  ElevatedButton.icon(
+                                                    style: ElevatedButton.styleFrom(
+                                                      minimumSize: const Size(0, 36),
+                                                      backgroundColor: AppColors.smartBlue,
+                                                      foregroundColor: Colors.white,
+                                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                                    ),
+                                                    onPressed: () => _openShareBonusDialog(
+                                                      claimId,
+                                                      rw['reward_name']?.toString() ?? 'Hadiah',
+                                                      socialConfig,
+                                                    ),
+                                                    icon: const Icon(Icons.campaign_rounded, size: 16),
+                                                    label: Text(
+                                                      shareStatus == 'REJECTED'
+                                                          ? 'Kirim Ulang Bukti Share'
+                                                          : 'Klaim Bonus Share Sosmed',
+                                                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                  ),
+                                ],
                               ],
                             ),
                           );
