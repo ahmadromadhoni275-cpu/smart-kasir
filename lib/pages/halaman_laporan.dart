@@ -289,7 +289,6 @@ class _HalamanLaporanState extends State<HalamanLaporan> with SingleTickerProvid
         child: SafeArea(
           child: Column(
             children: [
-              // Filter Preset Cepat + Tanggal Aktif
               SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
@@ -352,6 +351,11 @@ class _HalamanLaporanState extends State<HalamanLaporan> with SingleTickerProvid
     final d = _cache[key] ?? {};
     switch (key) {
       case 'sales':
+        final debt = Map<String, dynamic>.from((d['debt_summary'] as Map?) ?? {});
+        final newDebt = (debt['new_debt_amount'] as num?) ?? 0;
+        final paidDebt = (debt['debt_paid_amount'] as num?) ?? 0;
+        final activeRec = (debt['active_receivables'] as num?) ?? 0;
+        final activeCust = (debt['active_debt_customers'] as num?) ?? 0;
         return ListView(
           padding: const EdgeInsets.all(16),
           children: [
@@ -366,6 +370,42 @@ class _HalamanLaporanState extends State<HalamanLaporan> with SingleTickerProvid
                   const Divider(height: 20),
                   _row('Omzet Bersih', _rp(d['net_sales'] as num?), bold: true, color: AppColors.smartBlue),
                   _row('Rata-rata Transaksi', _rp(d['avg_transaction'] as num?)),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            GlassCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Ringkasan Kasbon & Piutang',
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w900, color: AppColors.textPrimary),
+                  ),
+                  const SizedBox(height: 8),
+                  _row(
+                    'Kasbon Baru (${debt['new_debt_count'] ?? 0}x)',
+                    _rp(newDebt),
+                    color: newDebt > 0 ? const Color(0xFFD97706) : null,
+                  ),
+                  _row(
+                    'Pelunasan Kasbon (${debt['debt_paid_count'] ?? 0}x)',
+                    '+${_rp(paidDebt)}',
+                    color: paidDebt > 0 ? AppColors.primaryEmerald : null,
+                  ),
+                  const Divider(height: 16),
+                  _row(
+                    'Estimasi Uang Diterima',
+                    _rp(d['cash_received_est'] as num?),
+                    bold: true,
+                    color: AppColors.primaryEmerald,
+                  ),
+                  _row(
+                    'Total Piutang Aktif ($activeCust plg)',
+                    _rp(activeRec),
+                    bold: true,
+                    color: activeRec > 0 ? AppColors.error : AppColors.textPrimary,
+                  ),
                 ],
               ),
             ),
@@ -437,18 +477,37 @@ class _HalamanLaporanState extends State<HalamanLaporan> with SingleTickerProvid
         );
       case 'payments':
         final items = (d['items'] as List<dynamic>?) ?? [];
+        final debt = Map<String, dynamic>.from((d['debt_summary'] as Map?) ?? {});
         return ListView(
           padding: const EdgeInsets.all(16),
           children: [
             GlassCard(
               child: Column(
                 children: [
-                  _row('Total Penerimaan', _rp(d['grand_total'] as num?), bold: true, color: AppColors.smartBlue),
+                  _row('Total Penerimaan Transaksi', _rp(d['grand_total'] as num?), bold: true, color: AppColors.smartBlue),
                   const Divider(height: 18),
                   if (items.isEmpty)
                     const Text('Belum ada data pembayaran')
                   else
                     ...items.map((p) => _row('${p['label']} (${p['tx_count']}x)', _rp(p['total_amount'] as num?))),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            GlassCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Kasbon & Pelunasan Periode Ini',
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w900, color: AppColors.textPrimary),
+                  ),
+                  const SizedBox(height: 8),
+                  _row('Pelunasan Kasbon (Tunai)', _rp(debt['debt_paid_cash'] as num?), color: AppColors.primaryEmerald),
+                  _row('Pelunasan Kasbon (Non-Tunai)', _rp(debt['debt_paid_non_cash'] as num?), color: AppColors.smartBlue),
+                  _row('Total Pelunasan Kasbon', _rp(debt['debt_paid_amount'] as num?), bold: true),
+                  const Divider(height: 16),
+                  _row('Penjualan Kasbon (Belum Dibayar)', _rp(debt['new_debt_amount'] as num?), color: const Color(0xFFD97706), bold: true),
                 ],
               ),
             ),

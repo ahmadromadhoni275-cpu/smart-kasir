@@ -61,6 +61,7 @@ class ReportPrinterService {
     final List<dynamic> productsOut = (report['products_out'] is List) ? report['products_out'] : [];
     final List<dynamic> returnItems = (report['return_items'] is List) ? report['return_items'] : [];
     final cash = report['cash_summary'] ?? {};
+    final debt = report['debt_summary'];
 
     final sb = StringBuffer();
     sb.writeln(_center('LAPORAN PENJUALAN', width));
@@ -100,7 +101,31 @@ class ReportPrinterService {
     sb.writeln(_lr('TOTAL MASUK', _rp(payments['grand_total'] as num?), width));
     sb.writeln(_line(width));
 
-    // 3. Ringkasan Kas Shift
+    // 3. Ringkasan Kasbon & Piutang (jika ada)
+    if (debt is Map) {
+      final newDebtCount = (debt['new_debt_count'] as num?)?.toInt() ?? 0;
+      final newDebtAmount = (debt['new_debt_amount'] as num?) ?? 0;
+      final debtPaidCount = (debt['debt_paid_count'] as num?)?.toInt() ?? 0;
+      final debtPaidAmount = (debt['debt_paid_amount'] as num?) ?? 0;
+      final debtPaidCash = (debt['debt_paid_cash'] as num?) ?? 0;
+      final debtPaidNonCash = (debt['debt_paid_non_cash'] as num?) ?? 0;
+      final outCount = ((debt['outstanding_debt_count'] ?? debt['active_debt_count']) as num?)?.toInt() ?? 0;
+      final outAmount = ((debt['total_outstanding_debt'] ?? debt['outstanding_amount']) as num?) ?? 0;
+
+      if (newDebtCount > 0 || debtPaidCount > 0 || outAmount > 0) {
+        sb.writeln('KASBON & PIUTANG');
+        sb.writeln(_lr('Kasbon Baru (${newDebtCount}x)', _rp(newDebtAmount), width));
+        sb.writeln(_lr('Pelunasan (${debtPaidCount}x)', _rp(debtPaidAmount), width));
+        if (debtPaidAmount > 0) {
+          sb.writeln(_lr('  Tunai', _rp(debtPaidCash), width));
+          sb.writeln(_lr('  Non-Tunai', _rp(debtPaidNonCash), width));
+        }
+        sb.writeln(_lr('Sisa Piutang (${outCount}x)', _rp(outAmount), width));
+        sb.writeln(_line(width));
+      }
+    }
+
+    // 4. Ringkasan Kas Shift
     final openCash = (cash['opening_cash'] as num?) ?? 0;
     final cashIn = (cash['cash_in'] as num?) ?? 0;
     final cashOut = (cash['cash_out'] as num?) ?? 0;
@@ -112,7 +137,7 @@ class ReportPrinterService {
       sb.writeln(_line(width));
     }
 
-    // 4. Barang Keluar (Hasil Jual)
+    // 5. Barang Keluar (Hasil Jual)
     sb.writeln('BARANG KELUAR (${productsOut.length} item)');
     if (productsOut.isEmpty) {
       sb.writeln('  (Tidak ada penjualan)');
@@ -126,7 +151,7 @@ class ReportPrinterService {
     }
     sb.writeln(_line(width));
 
-    // 5. Barang Retur
+    // 6. Barang Retur
     sb.writeln('BARANG RETUR (${returnItems.length} item)');
     if (returnItems.isEmpty) {
       sb.writeln('  (Tidak ada retur)');
@@ -186,6 +211,27 @@ class ReportPrinterService {
       sb.writeln('RINGKASAN PEMBAYARAN');
       for (final p in shift.paymentBreakdown) {
         sb.writeln(_lr('${p.method} (${p.txCount}x)', _rp(p.totalAmount), width));
+      }
+    }
+
+    final debt = shift.debtSummary;
+    if (debt != null) {
+      final newDebtCount = (debt['new_debt_count'] as num?)?.toInt() ?? 0;
+      final newDebtAmount = (debt['new_debt_amount'] as num?) ?? 0;
+      final debtPaidCount = (debt['debt_paid_count'] as num?)?.toInt() ?? 0;
+      final debtPaidAmount = (debt['debt_paid_amount'] as num?) ?? 0;
+      final debtPaidCash = (debt['debt_paid_cash'] as num?) ?? 0;
+      final debtPaidNonCash = (debt['debt_paid_non_cash'] as num?) ?? 0;
+
+      if (newDebtCount > 0 || debtPaidCount > 0) {
+        sb.writeln(_line(width));
+        sb.writeln('RINGKASAN KASBON SHIFT');
+        sb.writeln(_lr('Kasbon Baru (${newDebtCount}x)', _rp(newDebtAmount), width));
+        sb.writeln(_lr('Pelunasan (${debtPaidCount}x)', _rp(debtPaidAmount), width));
+        if (debtPaidAmount > 0) {
+          sb.writeln(_lr('  Tunai', _rp(debtPaidCash), width));
+          sb.writeln(_lr('  Non-Tunai', _rp(debtPaidNonCash), width));
+        }
       }
     }
 
@@ -262,6 +308,16 @@ class ReportPrinterService {
     final doc = pw.Document();
     final diffPrefix = shift.difference >= 0 ? '+' : '';
 
+    final debt = shift.debtSummary;
+    final newDebtCount = (debt?['new_debt_count'] as num?)?.toInt() ?? 0;
+    final newDebtAmount = (debt?['new_debt_amount'] as num?) ?? 0;
+    final debtPaidCount = (debt?['debt_paid_count'] as num?)?.toInt() ?? 0;
+    final debtPaidAmount = (debt?['debt_paid_amount'] as num?) ?? 0;
+    final debtPaidCash = (debt?['debt_paid_cash'] as num?) ?? 0;
+    final debtPaidNonCash = (debt?['debt_paid_non_cash'] as num?) ?? 0;
+    final hasDebtActivity = newDebtCount > 0 || debtPaidCount > 0;
+    final debtSectionNo = shift.paymentBreakdown.isNotEmpty ? 3 : 2;
+
     doc.addPage(
       pw.MultiPage(
         pageFormat: PdfPageFormat.a4,
@@ -305,6 +361,23 @@ class ReportPrinterService {
               data: shift.paymentBreakdown
                   .map((p) => [p.method, '${p.txCount}x', _rp(p.totalAmount)])
                   .toList(),
+              headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10),
+              cellStyle: const pw.TextStyle(fontSize: 10),
+            ),
+          ],
+          if (hasDebtActivity) ...[
+            pw.SizedBox(height: 16),
+            pw.Text('$debtSectionNo. Ringkasan Kasbon Shift',
+                style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold)),
+            pw.SizedBox(height: 6),
+            pw.TableHelper.fromTextArray(
+              headers: const ['Keterangan', 'Nilai'],
+              data: [
+                ['Kasbon Baru (${newDebtCount}x)', _rp(newDebtAmount)],
+                ['Pelunasan Kasbon (${debtPaidCount}x)', _rp(debtPaidAmount)],
+                if (debtPaidAmount > 0) ['  - Bayar Tunai', _rp(debtPaidCash)],
+                if (debtPaidAmount > 0) ['  - Bayar Non-Tunai', _rp(debtPaidNonCash)],
+              ],
               headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10),
               cellStyle: const pw.TextStyle(fontSize: 10),
             ),
@@ -387,6 +460,24 @@ class ReportPrinterService {
     final List<dynamic> productsOut = (report['products_out'] is List) ? report['products_out'] : [];
     final List<dynamic> returnItems = (report['return_items'] is List) ? report['return_items'] : [];
     final cash = report['cash_summary'] ?? {};
+    final debt = report['debt_summary'];
+
+    final newDebtCount = debt is Map ? ((debt['new_debt_count'] as num?)?.toInt() ?? 0) : 0;
+    final newDebtAmount = debt is Map ? ((debt['new_debt_amount'] as num?) ?? 0) : 0;
+    final debtPaidCount = debt is Map ? ((debt['debt_paid_count'] as num?)?.toInt() ?? 0) : 0;
+    final debtPaidAmount = debt is Map ? ((debt['debt_paid_amount'] as num?) ?? 0) : 0;
+    final debtPaidCash = debt is Map ? ((debt['debt_paid_cash'] as num?) ?? 0) : 0;
+    final debtPaidNonCash = debt is Map ? ((debt['debt_paid_non_cash'] as num?) ?? 0) : 0;
+    final outCount = debt is Map
+        ? (((debt['outstanding_debt_count'] ?? debt['active_debt_count']) as num?)?.toInt() ?? 0)
+        : 0;
+    final outAmount = debt is Map
+        ? (((debt['total_outstanding_debt'] ?? debt['outstanding_amount']) as num?) ?? 0)
+        : 0;
+    final hasDebtInfo = newDebtCount > 0 || debtPaidCount > 0 || outAmount > 0;
+
+    final prodSectionNo = hasDebtInfo ? 4 : 3;
+    final retSectionNo = hasDebtInfo ? 5 : 4;
 
     final doc = pw.Document();
     doc.addPage(
@@ -445,8 +536,28 @@ class ReportPrinterService {
           ),
           pw.SizedBox(height: 16),
 
-          // 3. Barang Keluar Hasil Jual
-          pw.Text('3. Rincian Barang Keluar (Hasil Jual)', style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold)),
+          // 3. Ringkasan Kasbon & Piutang (jika ada)
+          if (hasDebtInfo) ...[
+            pw.Text('3. Ringkasan Kasbon & Piutang', style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold)),
+            pw.SizedBox(height: 6),
+            pw.TableHelper.fromTextArray(
+              headers: const ['Keterangan', 'Nilai'],
+              data: [
+                ['Kasbon Baru Periode Ini (${newDebtCount}x)', _rp(newDebtAmount)],
+                ['Pelunasan Kasbon Periode Ini (${debtPaidCount}x)', _rp(debtPaidAmount)],
+                if (debtPaidAmount > 0) ['  - Bayar Tunai', _rp(debtPaidCash)],
+                if (debtPaidAmount > 0) ['  - Bayar Non-Tunai', _rp(debtPaidNonCash)],
+                ['Total Sisa Piutang Aktif (${outCount}x)', _rp(outAmount)],
+              ],
+              headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10),
+              cellStyle: const pw.TextStyle(fontSize: 10),
+            ),
+            pw.SizedBox(height: 16),
+          ],
+
+          // Barang Keluar Hasil Jual
+          pw.Text('$prodSectionNo. Rincian Barang Keluar (Hasil Jual)',
+              style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold)),
           pw.SizedBox(height: 6),
           pw.TableHelper.fromTextArray(
             headers: const ['No', 'Nama Produk / Layanan', 'Qty', 'Total Penjualan', 'Laba Kotor'],
@@ -467,8 +578,9 @@ class ReportPrinterService {
           ),
           pw.SizedBox(height: 16),
 
-          // 4. Rincian Barang Retur
-          pw.Text('4. Rincian Barang Retur', style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold)),
+          // Barang Retur
+          pw.Text('$retSectionNo. Rincian Barang Retur',
+              style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold)),
           pw.SizedBox(height: 6),
           pw.TableHelper.fromTextArray(
             headers: const ['No. Retur / Invoice', 'Produk', 'Qty', 'Metode', 'Refund', 'Alasan'],

@@ -115,7 +115,7 @@ class _HalamanLaporanShiftState extends State<HalamanLaporanShift> {
                   child: Icon(Icons.picture_as_pdf_rounded, color: Colors.white),
                 ),
                 title: const Text('Cetak / Simpan PDF (A4)', style: TextStyle(fontWeight: FontWeight.w800)),
-                subtitle: const Text('Format dokumen lengkap rekap kas & pembayaran shift', style: const TextStyle(fontSize: 12)),
+                subtitle: const Text('Format dokumen lengkap rekap kas & pembayaran shift', style: TextStyle(fontSize: 12)),
                 onTap: () {
                   Navigator.of(sheetCtx).pop();
                   _doPrint(shift, asPdf: true);
@@ -205,6 +205,15 @@ class _HalamanLaporanShiftState extends State<HalamanLaporanShift> {
   }
 
   Widget _buildBody(ShiftModel r) {
+    final debt = r.debtSummary;
+    final newDebtCount = (debt?['new_debt_count'] as num?)?.toInt() ?? 0;
+    final newDebtAmount = (debt?['new_debt_amount'] as num?)?.toDouble() ?? 0;
+    final debtPaidCount = (debt?['debt_paid_count'] as num?)?.toInt() ?? 0;
+    final debtPaidAmount = (debt?['debt_paid_amount'] as num?)?.toDouble() ?? 0;
+    final debtPaidCash = (debt?['debt_paid_cash'] as num?)?.toDouble() ?? 0;
+    final debtPaidNonCash = (debt?['debt_paid_non_cash'] as num?)?.toDouble() ?? 0;
+    final hasDebtActivity = newDebtCount > 0 || debtPaidCount > 0;
+
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
@@ -248,6 +257,38 @@ class _HalamanLaporanShiftState extends State<HalamanLaporanShift> {
                     style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: AppColors.textPrimary)),
                 const SizedBox(height: 8),
                 ...r.paymentBreakdown.map((p) => _row('${p.method} (${p.txCount}x)', _rp(p.totalAmount))),
+              ],
+            ),
+          ),
+        ],
+        if (hasDebtActivity) ...[
+          const SizedBox(height: 12),
+          GlassCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Ringkasan Kasbon Shift',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: AppColors.textPrimary),
+                ),
+                const SizedBox(height: 8),
+                _row(
+                  'Kasbon Baru (${newDebtCount}x)',
+                  _rp(newDebtAmount),
+                  bold: true,
+                  color: newDebtAmount > 0 ? const Color(0xFFD97706) : AppColors.textPrimary,
+                ),
+                _row(
+                  'Pelunasan Kasbon (${debtPaidCount}x)',
+                  _rp(debtPaidAmount),
+                  bold: true,
+                  color: debtPaidAmount > 0 ? AppColors.primaryEmerald : AppColors.textPrimary,
+                ),
+                if (debtPaidAmount > 0) ...[
+                  const Divider(height: 16),
+                  _row('• Bayar Tunai', _rp(debtPaidCash)),
+                  _row('• Bayar Non-Tunai', _rp(debtPaidNonCash)),
+                ],
               ],
             ),
           ),

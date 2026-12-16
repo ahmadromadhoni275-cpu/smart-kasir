@@ -70,6 +70,7 @@ class ShiftModel {
   final int transactionCount;
   final List<ShiftPaymentBreakdown> paymentBreakdown;
   final Map<String, dynamic>? storeInfo;
+  final Map<String, dynamic>? debtSummary;
 
   ShiftModel({
     required this.shiftId,
@@ -94,6 +95,7 @@ class ShiftModel {
     this.transactionCount = 0,
     this.paymentBreakdown = const [],
     this.storeInfo,
+    this.debtSummary,
   });
 
   factory ShiftModel.fromJson(Map<String, dynamic> json) {
@@ -127,6 +129,9 @@ class ShiftModel {
           .map((e) => ShiftPaymentBreakdown.fromJson(Map<String, dynamic>.from(e as Map)))
           .toList(),
       storeInfo: json['store'] is Map ? Map<String, dynamic>.from(json['store'] as Map) : null,
+      debtSummary: json['debt_summary'] is Map
+          ? Map<String, dynamic>.from(json['debt_summary'] as Map)
+          : null,
     );
   }
 }
