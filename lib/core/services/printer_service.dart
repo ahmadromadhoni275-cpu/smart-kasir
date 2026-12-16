@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
-import 'dart:ui' as ui;
+import 'package:image/image.dart' as img;
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
@@ -517,11 +517,51 @@ class PrinterService {
     }
   }
 
-  /// Render teks QRIS menjadi QR hitam-putih murni lalu ubah ke strip ESC/POS (GS v 0).
-  /// Kompatibel dengan semua printer thermal 58mm/80mm (anti "2BFQR CREAT ERR!").
-  static Future<List<int>> _qrPayloadToEscPosRaster(String payload, String paperSize) async {
-    final int size = paperSize == '80' ? 448 : 320;
-    const double pad = 16.0;
+  /// Ubah img.Image menjadi daftar strip utuh 8-baris ESC/POS (GS v 0).
+  /// Tiap strip hanya ~248 byte (58mm) sehingga tidak pernah meluapkan buffer Bluetooth.
+  static List<List<int>> _imageToEscPosStrips(img.Image src, {int threshold = 128}) {
+    final int w = src.width;
+    final int hTotal = src.height;
+    final int bytesPerRow = (w + 7) ~/ 8;
+    final int xL = bytesPerRow & 0xFF;
+    final int xH = (bytesPerRow >> 8) & 0xFF;
+
+    final strips = <List<int>>[];
+    const int stripHeight = 8;
+
+    for (int startY = 0; startY < hTotal; startY += stripHeight) {
+      final int h = (startY + stripHeight > hTotal) ? (hTotal - startY) : stripHeight;
+      final int yL = h & 0xFF;
+      final int yH = (h >> 8) & 0xFF;
+
+      final strip = <int>[0x1D, 0x76, 0x30, 0x00, xL, xH, yL, yH];
+
+      for (int y = startY; y < startY + h; y++) {
+        for (int xByte = 0; xByte < bytesPerRow; xByte++) {
+          int b = 0;
+          for (int bit = 0; bit < 8; bit++) {
+            final int x = xByte * 8 + bit;
+            if (x < w) {
+              final pixel = src.getPixel(x, y);
+              final double lum = 0.299 * pixel.r + 0.587 * pixel.g + 0.114 * pixel.b;
+              if (lum < threshold) {
+                b |= (1 << (7 - bit));
+              }
+            }
+          }
+          strip.add(b);
+        }
+      }
+      strips.add(strip);
+    }
+
+    return strips;
+  }
+
+  /// Render teks QRIS menjadi QR hitam-putih murni (240px untuk 58mm, 360px untuk 80mm)
+  static Future<List<List<int>>> _qrPayloadToEscPosStrips(String payload, String paperSize) async {
+    final int size = paperSize == '80' ? 360 : 240;
+    const double pad = 12.0;
     final double qrSize = size - (pad * 2);
 
     final doc = pw.Document();
@@ -549,126 +589,37 @@ class PrinterService {
 
     final pdfBytes = await doc.save();
     final rasterPage = await Printing.raster(pdfBytes, pages: const [0], dpi: 72.0).first;
-    final int w = rasterPage.width;
-    final int hTotal = rasterPage.height;
-    final Uint8List rgba = rasterPage.pixels;
-
-    final int bytesPerRow = (w + 7) ~/ 8;
-    final int xL = bytesPerRow & 0xFF;
-    final int xH = (bytesPerRow >> 8) & 0xFF;
-
-    final raster = <int>[];
-    const int stripHeight = 24;
-
-    for (int startY = 0; startY < hTotal; startY += stripHeight) {
-      final int h = (startY + stripHeight > hTotal) ? (hTotal - startY) : stripHeight;
-      final int yL = h & 0xFF;
-      final int yH = (h >> 8) & 0xFF;
-
-      raster.addAll([0x1D, 0x76, 0x30, 0x00, xL, xH, yL, yH]);
-
-      for (int y = startY; y < startY + h; y++) {
-        for (int xByte = 0; xByte < bytesPerRow; xByte++) {
-          int b = 0;
-          for (int bit = 0; bit < 8; bit++) {
-            final int x = xByte * 8 + bit;
-            if (x < w) {
-              final int idx = (y * w + x) * 4;
-              final int r = rgba[idx];
-              final int g = rgba[idx + 1];
-              final int bl = rgba[idx + 2];
-              final double lum = 0.299 * r + 0.587 * g + 0.114 * bl;
-              if (lum < 128) {
-                b |= (1 << (7 - bit));
-              }
-            }
-          }
-          raster.add(b);
-        }
-      }
+    final pngBytes = await rasterPage.toPng();
+    final decoded = img.decodePng(pngBytes);
+    if (decoded == null) {
+      throw Exception('Gagal merender gambar QRIS.');
     }
 
-    return raster;
+    final resized = (decoded.width == size && decoded.height == size)
+        ? decoded
+        : img.copyResize(decoded, width: size, height: size, interpolation: img.Interpolation.nearest);
+
+    return _imageToEscPosStrips(resized, threshold: 128);
   }
 
-  /// Fallback raster tajam per strip 24 baris jika gambar bukan QR standar
-  static Future<List<int>> _rawBytesToEscPosRaster(Uint8List rawBytes, String paperSize) async {
-    final codec = await ui.instantiateImageCodec(rawBytes);
-    final frame = await codec.getNextFrame();
-    final srcImg = frame.image;
-
-    final int canvasW = paperSize == '80' ? 448 : 320;
-    const int pad = 12;
-    final int innerW = canvasW - (pad * 2);
-    final int innerH = ((srcImg.height * innerW) / srcImg.width).round().clamp(64, 900);
-    final int canvasH = innerH + (pad * 2);
-
-    final recorder = ui.PictureRecorder();
-    final canvas = ui.Canvas(
-      recorder,
-      ui.Rect.fromLTWH(0, 0, canvasW.toDouble(), canvasH.toDouble()),
-    );
-    canvas.drawRect(
-      ui.Rect.fromLTWH(0, 0, canvasW.toDouble(), canvasH.toDouble()),
-      ui.Paint()..color = const ui.Color(0xFFFFFFFF),
-    );
-    canvas.drawImageRect(
-      srcImg,
-      ui.Rect.fromLTWH(0, 0, srcImg.width.toDouble(), srcImg.height.toDouble()),
-      ui.Rect.fromLTWH(pad.toDouble(), pad.toDouble(), innerW.toDouble(), innerH.toDouble()),
-      ui.Paint()..filterQuality = ui.FilterQuality.none,
-    );
-
-    final picture = recorder.endRecording();
-    final outImg = await picture.toImage(canvasW, canvasH);
-    srcImg.dispose();
-
-    try {
-      final byteData = await outImg.toByteData(format: ui.ImageByteFormat.rawRgba);
-      if (byteData == null) {
-        throw Exception('Gagal membaca piksel gambar QRIS.');
-      }
-
-      final int bytesPerRow = canvasW ~/ 8;
-      final int xL = bytesPerRow & 0xFF;
-      final int xH = (bytesPerRow >> 8) & 0xFF;
-      final rgba = byteData.buffer.asUint8List();
-
-      final raster = <int>[];
-      const int stripHeight = 24;
-
-      for (int startY = 0; startY < canvasH; startY += stripHeight) {
-        final int h = (startY + stripHeight > canvasH) ? (canvasH - startY) : stripHeight;
-        final int yL = h & 0xFF;
-        final int yH = (h >> 8) & 0xFF;
-
-        raster.addAll([0x1D, 0x76, 0x30, 0x00, xL, xH, yL, yH]);
-
-        for (int y = startY; y < startY + h; y++) {
-          for (int xByte = 0; xByte < bytesPerRow; xByte++) {
-            int b = 0;
-            for (int bit = 0; bit < 8; bit++) {
-              final int x = xByte * 8 + bit;
-              final int idx = (y * canvasW + x) * 4;
-              final int r = rgba[idx];
-              final int g = rgba[idx + 1];
-              final int bl = rgba[idx + 2];
-              final double lum = 0.299 * r + 0.587 * g + 0.114 * bl;
-              if (lum < 120) {
-                b |= (1 << (7 - bit));
-              }
-            }
-            raster.add(b);
-          }
-        }
-      }
-      return raster;
-    } finally {
-      outImg.dispose();
+  /// Fallback jika gambar bukan QR standar
+  static List<List<int>> _rawBytesToEscPosStrips(Uint8List rawBytes, String paperSize) {
+    final decoded = img.decodeImage(rawBytes);
+    if (decoded == null) {
+      throw Exception('Gagal membaca format gambar QRIS.');
     }
+    final int targetW = paperSize == '80' ? 360 : 240;
+    final int targetH = ((decoded.height * targetW) / decoded.width).round().clamp(64, 600);
+    final resized = img.copyResize(
+      decoded,
+      width: targetW,
+      height: targetH,
+      interpolation: img.Interpolation.nearest,
+    );
+    return _imageToEscPosStrips(resized, threshold: 120);
   }
 
-  /// Cetak QRIS + nominal langsung ke printer thermal aktif (QR hitam-putih murni anti CREAT ERR)
+  /// Cetak QRIS + nominal langsung ke printer thermal aktif (strip utuh 8 baris anti miring)
   static Future<void> printQrisImagePhysical({
     required String label,
     required double amount,
@@ -717,24 +668,27 @@ class PrinterService {
       return;
     }
 
-    final List<int> qrEscPos = qrPayload != null
-        ? await _qrPayloadToEscPosRaster(qrPayload, paperSize)
-        : await _rawBytesToEscPosRaster(rawBytes, paperSize);
+    final List<List<int>> qrStrips = qrPayload != null
+        ? await _qrPayloadToEscPosStrips(qrPayload, paperSize)
+        : _rawBytesToEscPosStrips(rawBytes, paperSize);
 
-    final bytes = <int>[];
-    bytes.addAll([0x1B, 0x40]); // Init
-    bytes.addAll([0x1B, 0x61, 0x01]); // Center
-    bytes.addAll([0x1B, 0x45, 0x01]); // Bold ON
-    bytes.addAll(utf8.encode('$label\n'));
-    bytes.addAll([0x1D, 0x21, 0x01]); // Double height
-    bytes.addAll(utf8.encode('TAGIHAN: ${_rp(amount)}\n'));
-    bytes.addAll([0x1D, 0x21, 0x00, 0x1B, 0x45, 0x00]); // Normal
-    bytes.addAll(utf8.encode('\n'));
-    bytes.addAll(qrEscPos);
-    bytes.addAll(utf8.encode('\nScan QRIS di atas untuk membayar\n'));
-    bytes.addAll([0x1B, 0x61, 0x00]);
-    bytes.addAll([0x0A, 0x0A, 0x0A]);
-    bytes.addAll([0x1D, 0x56, 0x42, 0x00]);
+    final headerBytes = <int>[
+      0x1B, 0x40, // Init
+      0x1B, 0x61, 0x01, // Center
+      0x1B, 0x45, 0x01, // Bold ON
+      ...utf8.encode('$label\n'),
+      0x1D, 0x21, 0x01, // Double height
+      ...utf8.encode('TAGIHAN: ${_rp(amount)}\n'),
+      0x1D, 0x21, 0x00, 0x1B, 0x45, 0x00, // Normal
+      ...utf8.encode('\n'),
+    ];
+
+    final footerBytes = <int>[
+      ...utf8.encode('\nScan QRIS di atas untuk membayar\n'),
+      0x1B, 0x61, 0x00,
+      0x0A, 0x0A, 0x0A,
+      0x1D, 0x56, 0x42, 0x00,
+    ];
 
     if (connection == 'BLUETOOTH') {
       if (target.isEmpty) {
@@ -747,22 +701,37 @@ class PrinterService {
           throw Exception('Gagal terhubung ke printer Bluetooth ($target). Pastikan printer menyala.');
         }
       }
-      const chunkSize = 128;
-      for (int i = 0; i < bytes.length; i += chunkSize) {
-        final end = (i + chunkSize > bytes.length) ? bytes.length : i + chunkSize;
-        final ok = await PrintBluetoothThermal.writeBytes(bytes.sublist(i, end));
-        if (!ok) throw Exception('Printer Bluetooth gagal mencetak QRIS.');
-        await Future.delayed(const Duration(milliseconds: 35));
+
+      // 1. Kirim header + tunggu printer selesai cetak teks
+      if (!await PrintBluetoothThermal.writeBytes(headerBytes)) {
+        throw Exception('Printer Bluetooth gagal mencetak header QRIS.');
       }
+      await Future.delayed(const Duration(milliseconds: 180));
+
+      // 2. Kirim tiap strip 8-baris secara utuh + jeda 150ms agar buffer tidak pernah meluap
+      for (final strip in qrStrips) {
+        final ok = await PrintBluetoothThermal.writeBytes(strip);
+        if (!ok) throw Exception('Printer Bluetooth gagal mencetak gambar QRIS.');
+        await Future.delayed(const Duration(milliseconds: 150));
+      }
+
+      // 3. Kirim footer + cut
       await Future.delayed(const Duration(milliseconds: 150));
+      await PrintBluetoothThermal.writeBytes(footerBytes);
       return;
     }
 
-    // WIFI / LAN
+    // WIFI / LAN (TCP punya flow control bawaan)
+    final allBytes = <int>[...headerBytes];
+    for (final strip in qrStrips) {
+      allBytes.addAll(strip);
+    }
+    allBytes.addAll(footerBytes);
+
     await _sendRawBytes(
       connection: connection,
       target: target,
-      bytes: bytes,
+      bytes: allBytes,
       jobName: 'QRIS_${amount.toStringAsFixed(0)}',
       pdfFallbackBuilder: () => _buildSimpleTextPdf('$label\nTAGIHAN: ${_rp(amount)}', paperSize),
     );
