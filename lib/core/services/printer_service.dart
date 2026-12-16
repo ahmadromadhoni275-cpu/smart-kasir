@@ -560,8 +560,8 @@ class PrinterService {
 
   /// Render teks QRIS menjadi QR hitam-putih murni (240px untuk 58mm, 360px untuk 80mm)
   static Future<List<List<int>>> _qrPayloadToEscPosStrips(String payload, String paperSize) async {
-    final int size = paperSize == '80' ? 360 : 240;
-    const double pad = 12.0;
+    final int size = paperSize == '80' ? 400 : 312;
+    const double pad = 8.0;
     final double qrSize = size - (pad * 2);
 
     final doc = pw.Document();
