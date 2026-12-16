@@ -459,7 +459,7 @@ class PrinterService {
   }
 
   // =========================================================
-  // QRIS: EKSTRAK PAYLOAD OTOMATIS + CETAK NATIVE QR ESC/POS
+  // QRIS & INFO TRANSFER / E-WALLET
   // =========================================================
 
   static Future<Uint8List> _downloadBytes(String imageUrl) async {
@@ -497,7 +497,6 @@ class PrinterService {
       final capture = await scanner.analyzeImage(tempFile.path);
       if (capture == null || capture.barcodes.isEmpty) return null;
 
-      // Prioritaskan payload standar QRIS EMVCo (diawali 000201)
       for (final bc in capture.barcodes) {
         final v = bc.rawValue?.trim() ?? '';
         if (v.startsWith('000201')) return v;
@@ -523,12 +522,10 @@ class PrinterService {
     final data = utf8.encode(payload);
     final int len = data.length;
 
-    // Ukuran modul otomatis agar muat pas dengan margin putih di 58mm (384 dot) / 80mm (576 dot)
     final int moduleSize = paperSize == '80'
         ? (len <= 200 ? 8 : 7)
         : (len <= 160 ? 6 : (len <= 260 ? 5 : 4));
 
-    // Level L (0x30) untuk string panjang agar kotak lebih besar, Level M (0x31) untuk string normal
     final int ecLevel = len > 220 ? 0x30 : 0x31;
 
     final int storeLen = len + 3;
@@ -536,16 +533,11 @@ class PrinterService {
     final int pH = (storeLen >> 8) & 0xFF;
 
     return <int>[
-      // 1. Pilih QR Model 2
       0x1D, 0x28, 0x6B, 0x04, 0x00, 0x31, 0x41, 0x32, 0x00,
-      // 2. Ukuran titik (module size)
       0x1D, 0x28, 0x6B, 0x03, 0x00, 0x31, 0x43, moduleSize,
-      // 3. Error correction level
       0x1D, 0x28, 0x6B, 0x03, 0x00, 0x31, 0x45, ecLevel,
-      // 4. Simpan data QR ke buffer printer
       0x1D, 0x28, 0x6B, pL, pH, 0x31, 0x50, 0x30,
       ...data,
-      // 5. Cetak QR dari buffer printer
       0x1D, 0x28, 0x6B, 0x03, 0x00, 0x31, 0x51, 0x30,
     ];
   }
@@ -724,6 +716,105 @@ class PrinterService {
       bytes: bytes,
       jobName: 'QRIS_${amount.toStringAsFixed(0)}',
       pdfFallbackBuilder: () => _buildSimpleTextPdf('$label\nTAGIHAN: ${_rp(amount)}', paperSize),
+    );
+  }
+
+  /// Cetak slip instruksi pembayaran Transfer Bank / E-Wallet dengan teks besar & jelas
+  static Future<void> printTransferInfoPhysical({
+    required String label,
+    required double amount,
+    String? accountInfo,
+  }) async {
+    final cfg = await SettingsService.loadPrinterConfig();
+    final connection = cfg['connection']?.toString() ?? 'BLUETOOTH';
+    final paperSize = cfg['paper_size']?.toString() ?? '58';
+    final target = cfg['target']?.toString() ?? '';
+    final w = _lineWidth(paperSize);
+    final line = '-' * w;
+    final info = (accountInfo ?? '').trim();
+    final nowLocal = _localDateTimeNow();
+
+    if (connection == 'USB_OTG') {
+      final doc = pw.Document();
+      doc.addPage(
+        pw.Page(
+          pageFormat: paperSize == '80' ? PdfPageFormat.roll80 : PdfPageFormat.roll57,
+          margin: const pw.EdgeInsets.all(8),
+          build: (_) => pw.Column(
+            crossAxisAlignment: pw.CrossAxisAlignment.center,
+            children: [
+              pw.Text('INFO PEMBAYARAN', style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 9)),
+              pw.SizedBox(height: 2),
+              pw.Text(label.toUpperCase(), textAlign: pw.TextAlign.center, style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 11)),
+              pw.SizedBox(height: 6),
+              pw.Text('TAGIHAN:', style: const pw.TextStyle(fontSize: 9)),
+              pw.Text(_rp(amount), style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 15)),
+              pw.Divider(thickness: 0.7),
+              if (info.isNotEmpty) ...[
+                pw.Text('Tujuan Transfer / E-Wallet:', style: const pw.TextStyle(fontSize: 8.5)),
+                pw.SizedBox(height: 4),
+                pw.Text(
+                  info,
+                  textAlign: pw.TextAlign.center,
+                  style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 12),
+                ),
+                pw.Divider(thickness: 0.7),
+              ],
+              pw.Text(
+                'Mohon tunjukkan bukti bayar ke kasir setelah selesai',
+                textAlign: pw.TextAlign.center,
+                style: const pw.TextStyle(fontSize: 8),
+              ),
+              pw.SizedBox(height: 4),
+              pw.Text(nowLocal, style: const pw.TextStyle(fontSize: 7.5)),
+            ],
+          ),
+        ),
+      );
+      await Printing.layoutPdf(name: 'InfoBayar_${amount.toStringAsFixed(0)}', onLayout: (_) async => doc.save());
+      return;
+    }
+
+    final bytes = <int>[];
+    bytes.addAll([0x1B, 0x40]); // Init
+    bytes.addAll([0x1B, 0x61, 0x01]); // Center
+    bytes.addAll([0x1B, 0x45, 0x01]); // Bold ON
+    bytes.addAll(utf8.encode('INFO PEMBAYARAN\n'));
+    for (final lLine in _wrapWords(label.toUpperCase(), w)) {
+      bytes.addAll(utf8.encode('$lLine\n'));
+    }
+    bytes.addAll(utf8.encode('$line\n'));
+
+    // Nominal besar (double height + bold)
+    bytes.addAll([0x1D, 0x21, 0x01]);
+    bytes.addAll(utf8.encode('TAGIHAN: ${_rp(amount)}\n'));
+    bytes.addAll([0x1D, 0x21, 0x00, 0x1B, 0x45, 0x00]); // Normal
+    bytes.addAll(utf8.encode('$line\n'));
+
+    if (info.isNotEmpty) {
+      bytes.addAll(utf8.encode('Tujuan Transfer / E-Wallet:\n\n'));
+      bytes.addAll([0x1B, 0x45, 0x01, 0x1D, 0x21, 0x01]);
+      for (final iLine in _wrapWords(info, w)) {
+        bytes.addAll(utf8.encode('$iLine\n'));
+      }
+      bytes.addAll([0x1D, 0x21, 0x00, 0x1B, 0x45, 0x00]);
+      bytes.addAll(utf8.encode('\n$line\n'));
+    }
+
+    for (final fLine in _wrapWords('Mohon tunjukkan bukti bayar ke kasir setelah selesai.', w)) {
+      bytes.addAll(utf8.encode('$fLine\n'));
+    }
+    bytes.addAll(utf8.encode('$nowLocal\n'));
+    bytes.addAll([0x1B, 0x61, 0x00]);
+    bytes.addAll([0x0A, 0x0A, 0x0A]);
+    bytes.addAll([0x1D, 0x56, 0x42, 0x00]);
+
+    await _sendRawBytes(
+      connection: connection,
+      target: target,
+      bytes: bytes,
+      jobName: 'InfoBayar_${amount.toStringAsFixed(0)}',
+      pdfFallbackBuilder: () => _buildSimpleTextPdf('$label\nTAGIHAN: ${_rp(amount)}\n$info', paperSize),
     );
   }
 
