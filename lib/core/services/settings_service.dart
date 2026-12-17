@@ -51,6 +51,18 @@ class SettingsService {
     }
   }
 
+  Future<List<StoreModel>> getAccessibleStores() async {
+    try {
+      final res = await _dio.get('/stores');
+      final list = (res.data['data'] as List<dynamic>?) ?? [];
+      return list
+          .map((e) => StoreModel.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList();
+    } catch (e) {
+      throw DioClient.parseError(e);
+    }
+  }
+
   Future<List<dynamic>> getStoreUsers() async {
     try {
       final res = await _dio.get('/store-users');
@@ -67,6 +79,7 @@ class SettingsService {
     required String password,
     required String role,
     String? phone,
+    List<int>? storeIds,
   }) async {
     try {
       await _dio.post('/store-users', data: {
@@ -75,18 +88,39 @@ class SettingsService {
         'password': password,
         'role': role,
         if (phone != null && phone.trim().isNotEmpty) 'phone': phone.trim(),
+        if (storeIds != null && storeIds.isNotEmpty) 'store_ids': storeIds,
       });
     } catch (e) {
       throw DioClient.parseError(e);
     }
   }
 
-  Future<void> updateStoreUser(int userId, {String? role, String? status}) async {
+  Future<void> updateStoreUser(
+    int userId, {
+    String? name,
+    String? phone,
+    String? password,
+    String? role,
+    String? status,
+    List<int>? storeIds,
+  }) async {
     try {
       await _dio.put('/store-users/$userId', data: {
+        if (name != null && name.trim().isNotEmpty) 'name': name.trim(),
+        if (phone != null) 'phone': phone.trim(),
+        if (password != null && password.isNotEmpty) 'password': password,
         if (role != null) 'role': role,
         if (status != null) 'status': status,
+        if (storeIds != null && storeIds.isNotEmpty) 'store_ids': storeIds,
       });
+    } catch (e) {
+      throw DioClient.parseError(e);
+    }
+  }
+
+  Future<void> deleteStoreUser(int userId) async {
+    try {
+      await _dio.delete('/store-users/$userId');
     } catch (e) {
       throw DioClient.parseError(e);
     }
