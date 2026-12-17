@@ -4,9 +4,17 @@ workflows:
     max_build_duration: 60
     instance_type: mac_mini_m2
     environment:
+      android_signing:
+        - smartkasir_keystore
       flutter: stable
       java: 17
     scripts:
+      - name: Verify Android Release Keystore
+        script: |
+          if [ -z "$CM_KEYSTORE_PATH" ]; then
+            echo "ERROR: Keystore smartkasir_keystore belum terpasang di Codemagic!"
+            exit 1
+          fi
       - name: Get Flutter packages
         script: flutter pub get
       - name: Analyze Dart code
