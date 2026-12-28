@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../core/network/dio_client.dart';
+import '../core/services/app_update_service.dart';
 import '../core/services/auth_service.dart';
 import '../core/services/store_service.dart';
 import '../core/theme/tema.dart';
@@ -33,6 +34,9 @@ class _HalamanLoginState extends State<HalamanLogin> {
   void initState() {
     super.initState();
     _loadRememberedEmail();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) AppUpdateService.checkForUpdate(context);
+    });
   }
 
   Future<void> _loadRememberedEmail() async {

@@ -8,6 +8,7 @@ import '../theme/tema.dart';
 class AppUpdateService {
   static const MethodChannel _channel = MethodChannel('com.smartkasir.app/device_info');
   static bool _checkedThisSession = false;
+  static bool _isChecking = false;
 
   static Future<dynamic> getLocalVersion() async {
     if (!Platform.isAndroid) {
@@ -29,8 +30,9 @@ class AppUpdateService {
     BuildContext context, {
     bool forceCheck = false,
   }) async {
+    if (_isChecking) return;
     if (_checkedThisSession && !forceCheck) return;
-    _checkedThisSession = true;
+    _isChecking = true;
 
     try {
       final local = await getLocalVersion();
@@ -43,6 +45,9 @@ class AppUpdateService {
 
       final upd = data['update'];
       if (upd is! Map) return;
+
+      // Kunci sesi hanya setelah respons /app/info berhasil dibaca
+      _checkedThisSession = true;
 
       final String latestVersion = (upd['latest_version'] ?? currentVersion).toString();
       final int latestBuild = int.tryParse('${upd['latest_build'] ?? 0}') ?? 0;
@@ -154,6 +159,9 @@ class AppUpdateService {
           ),
         ),
       );
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      _isChecking = false;
+    }
   }
 }

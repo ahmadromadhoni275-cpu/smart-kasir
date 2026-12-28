@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'core/services/app_update_service.dart';
 import 'core/services/auth_service.dart';
+import 'core/services/permission_service.dart';
 import 'core/services/store_service.dart';
 import 'core/storage/session_storage.dart';
 import 'core/theme/tema.dart';
@@ -7,7 +9,6 @@ import 'pages/halaman_beranda.dart';
 import 'pages/halaman_login.dart';
 import 'pages/halaman_pilih_cabang.dart';
 import 'widgets/glass_card.dart';
-import 'core/services/permission_service.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -67,6 +68,12 @@ class _SplashScreenState extends State<SplashScreen>
   Future<void> _checkSession() async {
     await PermissionService.requestInitialPermissions();
     await Future.delayed(const Duration(milliseconds: 600));
+    if (!mounted) return;
+
+    // Cek pembaruan langsung saat APK dibuka (sebelum masuk Login / Beranda)
+    await AppUpdateService.checkForUpdate(context);
+    if (!mounted) return;
+
     final token = await SessionStorage.getToken();
 
     if (token == null || token.isEmpty) {
