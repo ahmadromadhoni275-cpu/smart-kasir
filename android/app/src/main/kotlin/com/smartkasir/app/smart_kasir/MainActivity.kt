@@ -47,7 +47,7 @@ class MainActivity : FlutterActivity() {
                         val formattedName = rawName.replaceFirstChar {
                             if (it.isLowerCase()) it.titlecase() else it.toString()
                         }
-                        val release = (Build.RELEASE ?: "").trim()
+                        val release = (Build.VERSION.RELEASE ?: "").trim()
                         val deviceName = if (release.isNotEmpty()) {
                             "$formattedName (Android $release)"
                         } else {
