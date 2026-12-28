@@ -14,6 +14,27 @@ class SubscriptionService {
     }
   }
 
+  Future<dynamic> requestAutoQris({required int planId}) async {
+    try {
+      final res = await _dio.post(
+        '/subscription/subscribe-auto',
+        data: {'plan_id': planId},
+      );
+      return res.data['data'];
+    } catch (e) {
+      throw DioClient.parseError(e);
+    }
+  }
+
+  Future<dynamic> getPaymentStatus(String orderId) async {
+    try {
+      final res = await _dio.get('/subscription/payment-status/$orderId');
+      return res.data['data'];
+    } catch (e) {
+      throw DioClient.parseError(e);
+    }
+  }
+
   Future<dynamic> requestSubscribe({
     required int planId,
     String? proofFilePath,
