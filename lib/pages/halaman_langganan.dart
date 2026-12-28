@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -20,6 +21,8 @@ class HalamanLangganan extends StatefulWidget {
 }
 
 class _HalamanLanggananState extends State<HalamanLangganan> {
+  static const _deviceChannel = MethodChannel('com.smartkasir.app/device_info');
+
   final _service = SubscriptionService();
   dynamic _data;
   bool _loading = true;
@@ -78,20 +81,34 @@ class _HalamanLanggananState extends State<HalamanLangganan> {
     }
   }
 
-  Future<String> _saveQrImageFile(String imageUrl, String fileStem) async {
+  Future<String> _saveQrImageFile(
+    String imageUrl,
+    String fileStem, {
+    String title = 'Smart Kasir',
+    String amountText = '',
+    String subtitle = '',
+  }) async {
     final res = await Dio().get(
       imageUrl,
       options: Options(responseType: ResponseType.bytes),
     );
-    final bytes = List<int>.from(res.data as List);
+    final bytes = Uint8List.fromList(List<int>.from(res.data as List));
     final safeName = fileStem.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
     final fileName = 'QRIS_$safeName.png';
 
-    final candidates = <Directory>[];
     if (Platform.isAndroid) {
-      candidates.add(Directory('/storage/emulated/0/Download'));
-      candidates.add(Directory('/storage/emulated/0/Pictures/SmartKasir'));
-    } else if (Platform.isWindows) {
+      final saved = await _deviceChannel.invokeMethod('saveQrisToGallery', {
+        'bytes': bytes,
+        'fileName': fileName,
+        'title': title,
+        'amount': amountText,
+        'subtitle': subtitle,
+      });
+      return saved?.toString() ?? 'Galeri → Pictures/SmartKasir/$fileName';
+    }
+
+    final candidates = <Directory>[];
+    if (Platform.isWindows) {
       final home = Platform.environment['USERPROFILE'];
       if (home != null && home.isNotEmpty) {
         candidates.add(Directory('$home\\Downloads'));
@@ -119,16 +136,28 @@ class _HalamanLanggananState extends State<HalamanLangganan> {
     throw Exception('Tidak dapat menyimpan file QRIS di perangkat ini.');
   }
 
-  Future<void> _handleDownloadQr(String imageUrl, String fileStem) async {
-    PopupNotifikasi.showLoading(context, title: 'Mengunduh QRIS...');
+  Future<void> _handleDownloadQr(
+    String imageUrl,
+    String fileStem, {
+    String title = 'Smart Kasir',
+    String amountText = '',
+    String subtitle = '',
+  }) async {
+    PopupNotifikasi.showLoading(context, title: 'Menyimpan QRIS ke Galeri...');
     try {
-      final savedPath = await _saveQrImageFile(imageUrl, fileStem);
+      final savedPath = await _saveQrImageFile(
+        imageUrl,
+        fileStem,
+        title: title,
+        amountText: amountText,
+        subtitle: subtitle,
+      );
       if (!mounted) return;
       PopupNotifikasi.close(context);
       PopupNotifikasi.show(
         context,
         type: NotificationType.success,
-        title: 'QRIS Berhasil Diunduh',
+        title: 'QRIS Tersimpan di Galeri',
         message: 'Tersimpan di:\n$savedPath',
       );
     } catch (e) {
@@ -137,13 +166,19 @@ class _HalamanLanggananState extends State<HalamanLangganan> {
       PopupNotifikasi.show(
         context,
         type: NotificationType.error,
-        title: 'Gagal Mengunduh',
+        title: 'Gagal Menyimpan',
         message: '$e',
       );
     }
   }
 
-  void _showQrisZoomDialog(String qrisUrl, String qrisName, String amountText, String fileStem) {
+  void _showQrisZoomDialog(
+    String qrisUrl,
+    String qrisName,
+    String amountText,
+    String fileStem, {
+    String subtitle = '',
+  }) {
     final screenW = MediaQuery.of(context).size.width;
     final screenH = MediaQuery.of(context).size.height;
     final maxDialogW = screenW >= 720 ? 520.0 : screenW - 28;
@@ -223,7 +258,13 @@ class _HalamanLanggananState extends State<HalamanLangganan> {
                         ),
                         icon: const Icon(Icons.download_rounded, size: 18),
                         label: const Text('Download QRIS'),
-                        onPressed: () => _handleDownloadQr(qrisUrl, fileStem),
+                        onPressed: () => _handleDownloadQr(
+                          qrisUrl,
+                          fileStem,
+                          title: qrisName,
+                          amountText: amountText,
+                          subtitle: subtitle.isNotEmpty ? subtitle : fileStem,
+                        ),
                       ),
                     ),
                     const SizedBox(width: 10),
@@ -301,6 +342,9 @@ class _HalamanLanggananState extends State<HalamanLangganan> {
     }
 
     final qrUrl = _buildDynamicQrImageUrl(qrisPayload);
+    final planName = (paymentData['plan_name'] ?? 'Langganan').toString();
+    final totalText = _rp(paymentData['total_amount']);
+
     final paid = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
@@ -310,8 +354,20 @@ class _HalamanLanggananState extends State<HalamanLangganan> {
         qrisName: qrisName,
         qrImageUrl: qrUrl,
         formatRp: _rp,
-        onZoom: (amountText, orderId) => _showQrisZoomDialog(qrUrl, qrisName, amountText, orderId),
-        onDownload: (orderId) => _handleDownloadQr(qrUrl, orderId),
+        onZoom: (amountText, orderId) => _showQrisZoomDialog(
+          qrUrl,
+          qrisName,
+          amountText,
+          orderId,
+          subtitle: 'Paket $planName • $orderId',
+        ),
+        onDownload: (orderId) => _handleDownloadQr(
+          qrUrl,
+          orderId,
+          title: qrisName,
+          amountText: totalText,
+          subtitle: 'Paket $planName • $orderId',
+        ),
       ),
     );
 
@@ -334,6 +390,8 @@ class _HalamanLanggananState extends State<HalamanLangganan> {
     final qrisUrl = (_data?['payment_qris_url'] ?? '').toString().trim();
     final qrisName = (_data?['payment_qris_name'] ?? 'Smart Kasir').toString().trim();
     final priceText = _rp(plan['price']);
+    final planStem = 'paket_${plan['code'] ?? plan['plan_id']}';
+    final planSub = 'Paket ${plan['name']}';
 
     final ok = await showDialog<bool>(
       context: context,
@@ -385,7 +443,13 @@ class _HalamanLanggananState extends State<HalamanLangganan> {
                           const SizedBox(height: 8),
                           InkWell(
                             borderRadius: BorderRadius.circular(10),
-                            onTap: () => _showQrisZoomDialog(qrisUrl, qrisName, priceText, 'paket_${plan['code'] ?? plan['plan_id']}'),
+                            onTap: () => _showQrisZoomDialog(
+                              qrisUrl,
+                              qrisName,
+                              priceText,
+                              planStem,
+                              subtitle: planSub,
+                            ),
                             child: ClipRRect(
                               borderRadius: BorderRadius.circular(10),
                               child: Image.network(
@@ -417,7 +481,13 @@ class _HalamanLanggananState extends State<HalamanLangganan> {
                                   style: OutlinedButton.styleFrom(minimumSize: const Size(0, 36)),
                                   icon: const Icon(Icons.zoom_in_rounded, size: 16),
                                   label: const Text('Perbesar', style: TextStyle(fontSize: 12)),
-                                  onPressed: () => _showQrisZoomDialog(qrisUrl, qrisName, priceText, 'paket_${plan['code'] ?? plan['plan_id']}'),
+                                  onPressed: () => _showQrisZoomDialog(
+                                    qrisUrl,
+                                    qrisName,
+                                    priceText,
+                                    planStem,
+                                    subtitle: planSub,
+                                  ),
                                 ),
                               ),
                               const SizedBox(width: 8),
@@ -426,7 +496,13 @@ class _HalamanLanggananState extends State<HalamanLangganan> {
                                   style: OutlinedButton.styleFrom(minimumSize: const Size(0, 36)),
                                   icon: const Icon(Icons.download_rounded, size: 16),
                                   label: const Text('Download', style: TextStyle(fontSize: 12)),
-                                  onPressed: () => _handleDownloadQr(qrisUrl, 'paket_${plan['code'] ?? plan['plan_id']}'),
+                                  onPressed: () => _handleDownloadQr(
+                                    qrisUrl,
+                                    planStem,
+                                    title: qrisName,
+                                    amountText: priceText,
+                                    subtitle: planSub,
+                                  ),
                                 ),
                               ),
                             ],
